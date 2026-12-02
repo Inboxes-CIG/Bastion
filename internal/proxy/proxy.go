@@ -289,9 +289,13 @@ func getClientIP(r *http.Request) string {
 	return ip
 }
 
+// statusSilentBlock is the nginx-style "closed without response" marker. It is
+// only recorded in the access log; no 444 status line is ever sent to clients.
+const statusSilentBlock = 444
+
 func silentBlock(w http.ResponseWriter) {
 	if sr, ok := w.(*statusRecorder); ok {
-		sr.status = http.StatusForbidden
+		sr.status = statusSilentBlock
 	}
 	if hj, ok := w.(http.Hijacker); ok {
 		if conn, _, err := hj.Hijack(); err == nil {
@@ -299,7 +303,10 @@ func silentBlock(w http.ResponseWriter) {
 			return
 		}
 	}
-	w.WriteHeader(http.StatusForbidden)
+	// HTTP/2 (and other protocols without hijacking) cannot drop a single
+	// response by closing the TCP connection without affecting other streams.
+	// ErrAbortHandler makes net/http abort this stream without sending headers.
+	panic(http.ErrAbortHandler)
 }
 
 // denyAdmin answers blocked admin requests: JSON for API calls, a small HTML
@@ -366,7 +373,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if s.IPList != nil && s.IPList.IsAutoBanned(peerIP) {
 			entry.Blocked = true
 			entry.BlockReason = "auto_ban"
-			denyAdmin(sw, r)
+			silentBlock(sw)
 			return
 		}
 		if s.AdminAccess != nil {
@@ -409,7 +416,11 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	if s.IPList != nil {
 		if s.IPList.IsDenied(entry.ClientIP) {
 			entry.Blocked = true
-			entry.BlockReason = "blacklist"
+			if s.IPList.IsAutoBanned(entry.ClientIP) {
+				entry.BlockReason = "auto_ban"
+			} else {
+				entry.BlockReason = "blacklist"
+			}
 			silentBlock(sw)
 			return
 		}
@@ -1039,7 +1050,12 @@ func (s *Server) checkTLSClient(hello *tls.ClientHelloInfo) error {
 	reason := ""
 	if ip != "" && s.IPList != nil {
 		if s.IPList.IsDenied(ip) {
-			blocked, reason = true, "blacklist"
+			blocked = true
+			if s.IPList.IsAutoBanned(ip) {
+				reason = "auto_ban"
+			} else {
+				reason = "blacklist"
+			}
 		} else if s.IPList.IsAllowed(ip) {
 			allowed = true
 		}
@@ -1055,7 +1071,7 @@ func (s *Server) checkTLSClient(hello *tls.ClientHelloInfo) error {
 				Host:        hello.ServerName,
 				Method:      "-",
 				Path:        "-",
-				Status:      http.StatusForbidden,
+				Status:      statusSilentBlock,
 				Blocked:     true,
 				BlockReason: reason,
 			})

@@ -11,7 +11,7 @@ function statusVariant(code) {
   return 'green'
 }
 
-const STATUS_OPTIONS = ['200', '201', '204', '206', '301', '302', '304', '308', '400', '401', '403', '404', '408', '413', '421', '429', '500', '502', '503']
+const STATUS_OPTIONS = ['200', '201', '204', '206', '301', '302', '304', '308', '400', '401', '403', '404', '408', '413', '421', '429', '444', '500', '502', '503']
 
 export default function Logs() {
   const [sites, setSites] = useState([])
