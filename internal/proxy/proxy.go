@@ -298,6 +298,16 @@ func getClientIP(r *http.Request) string {
 // only recorded in the access log; no 444 status line is ever sent to clients.
 const statusSilentBlock = 444
 
+func loggedRequestURI(r *http.Request) string {
+	if r == nil || r.URL == nil {
+		return ""
+	}
+	if uri := r.URL.RequestURI(); uri != "" {
+		return uri
+	}
+	return r.URL.Path
+}
+
 func requestHostname(host string) string {
 	host = strings.TrimSpace(host)
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -386,7 +396,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		ClientIP:  getClientIP(r),
 		Host:      r.Host,
 		Method:    r.Method,
-		Path:      r.URL.Path,
+		Path:      loggedRequestURI(r),
 		UserAgent: r.UserAgent(),
 		Referer:   r.Referer(),
 		Proto:     r.Proto,
