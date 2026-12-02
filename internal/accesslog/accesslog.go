@@ -279,15 +279,10 @@ func (l *Logger) writeBatch(batch []Entry) {
 			return
 		}
 	}
+	enc := json.NewEncoder(l.writer)
+	enc.SetEscapeHTML(false)
 	for _, e := range batch {
-		b, err := json.Marshal(e)
-		if err != nil {
-			continue
-		}
-		if _, err := l.writer.Write(b); err != nil {
-			return
-		}
-		if err := l.writer.WriteByte('\n'); err != nil {
+		if err := enc.Encode(e); err != nil {
 			return
 		}
 	}
