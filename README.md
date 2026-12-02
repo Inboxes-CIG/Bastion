@@ -39,7 +39,8 @@ Full documentation is available in German and English in the [Wiki](https://gith
 ## Quick install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Bastion/main/get.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Bastion/main/get.sh -o /tmp/get.sh
+sudo bash /tmp/get.sh
 ```
 
 ### Installer options
