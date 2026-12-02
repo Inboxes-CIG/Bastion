@@ -27,6 +27,7 @@ type locationRequest struct {
 
 	UpstreamURL                *string   `json:"upstream_url"`
 	UpstreamHost               *string   `json:"upstream_host"`
+	UpstreamSNIFromHost        *bool     `json:"upstream_sni_from_host"`
 	UpstreamInsecureSkipVerify *bool     `json:"upstream_insecure_skip_verify"`
 	GeoIPEnabled               *bool     `json:"geoip_enabled"`
 	GeoIPMode                  *string   `json:"geoip_mode"`
@@ -155,6 +156,7 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		Enabled:                    true,
 		UpstreamURL:                req.UpstreamURL,
 		UpstreamHost:               req.UpstreamHost,
+		UpstreamSNIFromHost:        req.UpstreamSNIFromHost,
 		UpstreamInsecureSkipVerify: req.UpstreamInsecureSkipVerify,
 		UpstreamAllowPrivate:       privateAllowed,
 		GeoIPEnabled:               req.GeoIPEnabled,
@@ -249,6 +251,7 @@ func (h *LocationHandler) Update(c *gin.Context) {
 		}
 	}
 	loc.UpstreamHost = req.UpstreamHost
+	loc.UpstreamSNIFromHost = req.UpstreamSNIFromHost
 	loc.UpstreamInsecureSkipVerify = req.UpstreamInsecureSkipVerify
 	loc.GeoIPEnabled = req.GeoIPEnabled
 	loc.GeoIPMode = req.GeoIPMode

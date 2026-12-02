@@ -8,7 +8,7 @@ import { t } from '../i18n.js'
 function emptyForm() {
   return {
     domain: '', extra_domains: '', tenant_id: '', template_id: '', cert_id: '', enabled: true,
-    upstream_url: null, upstream_host: null, upstream_insecure_skip_verify: null, geoip_enabled: null, geoip_mode: null, geoip_countries: null,
+    upstream_url: null, upstream_host: null, upstream_sni_from_host: null, upstream_insecure_skip_verify: null, geoip_enabled: null, geoip_mode: null, geoip_countries: null,
     http2_enabled: null, http3_enabled: null, force_https: null, hsts_enabled: null, hsts_max_age: null,
     websocket_enabled: null, compression_enabled: null,
     rate_limit_rps: null, rate_limit_burst: null, max_body_size_mb: null,
@@ -21,7 +21,7 @@ function emptyForm() {
 function emptyLocation() {
   return {
     id: null, path_prefix: '/', enabled: true,
-    upstream_url: null, upstream_host: null, upstream_insecure_skip_verify: null,
+    upstream_url: null, upstream_host: null, upstream_sni_from_host: null, upstream_insecure_skip_verify: null,
     auth_enabled: null, auth_users_mode: 'inherit', ip_rules_mode: 'inherit',
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
     rate_limit_rps: null, rate_limit_burst: null,
@@ -142,7 +142,7 @@ export default function SiteDetail() {
     setForm({
       domain: s.domain, extra_domains: (s.extra_domains||[]).join(', '), tenant_id: s.tenant_id,
       template_id: s.template_id||'', cert_id: s.cert_id||'', enabled: s.enabled,
-      upstream_url: s.upstream_url, upstream_host: s.upstream_host, upstream_insecure_skip_verify: s.upstream_insecure_skip_verify, geoip_enabled: s.geoip_enabled, geoip_mode: s.geoip_mode, geoip_countries: s.geoip_countries,
+      upstream_url: s.upstream_url, upstream_host: s.upstream_host, upstream_sni_from_host: s.upstream_sni_from_host, upstream_insecure_skip_verify: s.upstream_insecure_skip_verify, geoip_enabled: s.geoip_enabled, geoip_mode: s.geoip_mode, geoip_countries: s.geoip_countries,
       http2_enabled: s.http2_enabled, http3_enabled: s.http3_enabled, force_https: s.force_https,
       hsts_enabled: s.hsts_enabled, hsts_max_age: s.hsts_max_age, websocket_enabled: s.websocket_enabled,
       compression_enabled: s.compression_enabled, rate_limit_rps: s.rate_limit_rps, rate_limit_burst: s.rate_limit_burst,
@@ -249,6 +249,7 @@ export default function SiteDetail() {
         enabled: locForm.enabled,
         upstream_url: locForm.upstream_url || null,
         upstream_host: locForm.upstream_host || null,
+        upstream_sni_from_host: locForm.upstream_sni_from_host,
         upstream_insecure_skip_verify: locForm.upstream_insecure_skip_verify,
         auth_enabled: locForm.auth_enabled,
         auth_users_mode: locForm.auth_users_mode || 'inherit',
@@ -648,6 +649,8 @@ export default function SiteDetail() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <InheritText label="Upstream URL" value={form.upstream_url} onChange={v=>setForm({...form,upstream_url:v})} templateValue={tmpl?.upstream_url} placeholder="http://backend:8080" />
               <InheritText label={t('Upstream Host / Name (Host-Header)')} value={form.upstream_host} onChange={v=>setForm({...form,upstream_host:v})} templateValue={tmpl?.upstream_host} placeholder={t('z.B. backend.internal (leer = Original-Host)')} />
+              <Tri label={t('SNI = aufgerufene Domain')} value={form.upstream_sni_from_host} onChange={v=>setForm({...form,upstream_sni_from_host:v})} templateValue={tmpl?.upstream_sni_from_host} />
+              <div className="sm:col-span-2 text-xs text-slate-400">{t('Nur für HTTPS-Upstreams. Bei mehreren Domains wird automatisch die jeweils aufgerufene Domain als TLS-SNI verwendet. Leer/Inherit = Host aus der Upstream-URL.')}</div>
               <Tri label={t('Upstream-TLS-Zertifikat ignorieren')} value={form.upstream_insecure_skip_verify} onChange={v=>setForm({...form,upstream_insecure_skip_verify:v})} templateValue={tmpl?.upstream_insecure_skip_verify} />
               <div className="sm:col-span-2"><Alert variant="warn">{t('Nur für Upstreams mit selbstsigniertem Zertifikat. Deaktiviert die TLS-Zertifikatsprüfung zum Backend.')}</Alert></div>
               <InheritNumber label={t('Rate Limit RPS')} value={form.rate_limit_rps} onChange={v=>setForm({...form,rate_limit_rps:v})} templateValue={tmpl?.rate_limit_rps} />
@@ -703,6 +706,7 @@ export default function SiteDetail() {
               </Field>
               <InheritText label="Upstream URL" value={locForm.upstream_url} onChange={v=>setLocForm({...locForm,upstream_url:v})} templateValue={inherited('upstream_url')} placeholder="http://backend:8080" />
               <InheritText label={t('Upstream Host / Name')} value={locForm.upstream_host} onChange={v=>setLocForm({...locForm,upstream_host:v})} templateValue={inherited('upstream_host')} placeholder={t('leer = Site-Wert')} />
+              <Tri label={t('SNI = aufgerufene Domain')} value={locForm.upstream_sni_from_host} onChange={v=>setLocForm({...locForm,upstream_sni_from_host:v})} templateValue={inherited('upstream_sni_from_host')} inheritLabel="von der Site" />
               <Tri label={t('Upstream-TLS-Zertifikat ignorieren')} value={locForm.upstream_insecure_skip_verify} onChange={v=>setLocForm({...locForm,upstream_insecure_skip_verify:v})} templateValue={inherited('upstream_insecure_skip_verify')} inheritLabel="von der Site" />
             </div>
 

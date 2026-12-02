@@ -61,6 +61,9 @@ type Server struct {
 
 	h2Mu    sync.Mutex
 	h2Cache map[string]h2CacheEntry
+
+	sniMu         sync.Mutex
+	sniTransports map[string]*http.Transport
 }
 
 type h2CacheEntry struct {
@@ -292,6 +295,54 @@ func getClientIP(r *http.Request) string {
 // statusSilentBlock is the nginx-style "closed without response" marker. It is
 // only recorded in the access log; no 444 status line is ever sent to clients.
 const statusSilentBlock = 444
+
+func requestHostname(host string) string {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	return strings.TrimSuffix(host, ".")
+}
+
+// transportWithSNI clones the base transport and overrides the TLS server name
+// for one request. Cloning keeps the shared transport (and its connection pool)
+// untouched when different sites need different SNI values.
+func transportWithSNI(base *http.Transport, sni string) *http.Transport {
+	if base == nil || sni == "" {
+		return nil
+	}
+	tr := base.Clone()
+	if tr.TLSClientConfig == nil {
+		tr.TLSClientConfig = &tls.Config{}
+	}
+	tr.TLSClientConfig.ServerName = sni
+	return tr
+}
+
+// transportForSNI caches one cloned transport per SNI value. Reusing the
+// transport keeps upstream connections pooled; separate transports also avoid
+// sharing a connection between two sites that resolve to the same upstream.
+func (s *Server) transportForSNI(base *http.Transport, sni string, insecure bool) *http.Transport {
+	key := sni
+	if insecure {
+		key = "insecure|" + sni
+	}
+	s.sniMu.Lock()
+	defer s.sniMu.Unlock()
+	if s.sniTransports == nil {
+		s.sniTransports = map[string]*http.Transport{}
+	}
+	if tr := s.sniTransports[key]; tr != nil {
+		return tr
+	}
+	tr := transportWithSNI(base, sni)
+	if tr == nil {
+		return nil
+	}
+	s.sniTransports[key] = tr
+	return tr
+}
 
 func silentBlock(w http.ResponseWriter) {
 	if sr, ok := w.(*statusRecorder); ok {
@@ -615,6 +666,18 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		upstreamHost = *tmpl.UpstreamHost
 	}
 
+	// Strict backends (e.g. Apache with SSLPolicy secure) require the TLS SNI
+	// to match the HTTP Host. For sites with aliases, use the requested host
+	// rather than a fixed value.
+	upstreamSNIFromHost := false
+	if loc.UpstreamSNIFromHost != nil {
+		upstreamSNIFromHost = *loc.UpstreamSNIFromHost
+	} else if site.UpstreamSNIFromHost != nil {
+		upstreamSNIFromHost = *site.UpstreamSNIFromHost
+	} else if tmpl != nil && tmpl.UpstreamSNIFromHost != nil {
+		upstreamSNIFromHost = *tmpl.UpstreamSNIFromHost
+	}
+
 	if upstreamURL == "" {
 		entry.BlockReason = "no_upstream"
 		sw.WriteHeader(http.StatusBadGateway)
@@ -847,11 +910,34 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		insecureUpstream = *tmpl.UpstreamInsecureSkipVerify
 	}
 
+	origHost := r.Host
 	rp := httputil.NewSingleHostReverseProxy(upstream)
+	upstreamSNI := ""
+	if upstreamSNIFromHost && upstream.Scheme == "https" {
+		// The backend sees the effective Host header, so the SNI must match
+		// that value. Fall back to the requested host and then the site domain.
+		upstreamSNI = requestHostname(upstreamHost)
+		if upstreamSNI == "" {
+			upstreamSNI = requestHostname(origHost)
+		}
+		if upstreamSNI == "" {
+			upstreamSNI = requestHostname(site.Domain)
+		}
+	}
+	baseTransport, _ := http.DefaultTransport.(*http.Transport)
+	if baseTransport == nil {
+		baseTransport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
 	if insecureUpstream && s.InsecureTransport != nil {
+		baseTransport = s.InsecureTransport
+	}
+	if upstreamSNI != "" {
+		if tr := s.transportForSNI(baseTransport, upstreamSNI, insecureUpstream); tr != nil {
+			rp.Transport = tr
+		}
+	} else if insecureUpstream && s.InsecureTransport != nil {
 		rp.Transport = s.InsecureTransport
 	}
-	origHost := r.Host
 	origDirector := rp.Director
 	rp.Director = func(req *http.Request) {
 		origDirector(req)
