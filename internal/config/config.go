@@ -9,12 +9,12 @@ import (
 
 type Config struct {
 	Server struct {
-		HTTPAddr   string   `yaml:"http_addr"`
-		HTTPSAddr  string   `yaml:"https_addr"`
-		APIAddr    string   `yaml:"api_addr"`
-		AdminHosts []string `yaml:"admin_hosts"`
+		HTTPAddr    string   `yaml:"http_addr"`
+		HTTPSAddr   string   `yaml:"https_addr"`
+		APIAddr     string   `yaml:"api_addr"`
+		AdminHosts  []string `yaml:"admin_hosts"`
 		CORSOrigins []string `yaml:"cors_origins"`
-		HTTP3      *bool    `yaml:"http3"`
+		HTTP3       *bool    `yaml:"http3"`
 	} `yaml:"server"`
 	Database struct {
 		URL string `yaml:"url"`
@@ -59,6 +59,9 @@ type Config struct {
 			AllowPrivate bool     `yaml:"allow_private"`
 			AllowedHosts []string `yaml:"allowed_hosts"`
 		} `yaml:"upstream"`
+		WAF struct {
+			ScanBodyKB int `yaml:"scan_body_kb"`
+		} `yaml:"waf"`
 	} `yaml:"security"`
 }
 
@@ -101,6 +104,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Security.AutoBan404.SecondBan == "" {
 		c.Security.AutoBan404.SecondBan = "24h"
+	}
+	if c.Security.WAF.ScanBodyKB == 0 {
+		c.Security.WAF.ScanBodyKB = 64
 	}
 	return &c, nil
 }

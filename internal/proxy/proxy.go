@@ -30,6 +30,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/netguard"
 	"github.com/inboxes-cig/bastion/internal/ratelimit"
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
+	"github.com/inboxes-cig/bastion/internal/waf"
 	"github.com/inboxes-cig/bastion/internal/web"
 	"github.com/quic-go/quic-go/http3"
 	"gorm.io/gorm"
@@ -55,6 +56,7 @@ type Server struct {
 	AdminHosts           map[string]bool
 	AllowPrivateUpstream bool
 	AllowedUpstreamHosts []string
+	WAFScanBodyKB        int
 
 	tenantMu     sync.Mutex
 	tenantAllows map[uuid.UUID]tenantAllowEntry
@@ -544,6 +546,18 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	compressionEnabled := effBool(site.CompressionEnabled, tplCompression, false)
 	websocketEnabled := effBool(site.WebSocketEnabled, tplWS, true)
 	maxBodyMB := effInt(site.MaxBodySizeMB, tplMaxBody, 0)
+	wafMode := "off"
+	if loc.WAFMode != nil {
+		wafMode = *loc.WAFMode
+	} else if site.WAFMode != nil {
+		wafMode = *site.WAFMode
+	} else if tmpl != nil && tmpl.WAFMode != nil {
+		wafMode = *tmpl.WAFMode
+	}
+	wafMode = strings.ToLower(strings.TrimSpace(wafMode))
+	if wafMode != "audit" && wafMode != "block" {
+		wafMode = "off"
+	}
 	customHeaders := site.CustomHeaders
 	if customHeaders == nil && tmpl != nil {
 		customHeaders = tmpl.CustomHeaders
@@ -580,6 +594,24 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		r.Body = http.MaxBytesReader(sw, r.Body, limit)
+	}
+
+	// Opt-in baseline WAF for common XSS/SQLi payloads. Audit mode only
+	// records the match; block mode closes the request silently.
+	if wafMode != "off" {
+		scanKB := s.WAFScanBodyKB
+		if scanKB <= 0 {
+			scanKB = 64
+		}
+		if m := waf.InspectRequest(r, scanKB*1024); m.Rule != "" {
+			entry.BlockReason = "waf_" + m.Category
+			log.Printf("waf: match rule=%s category=%s mode=%s host=%s ip=%s path=%s", m.Rule, m.Category, wafMode, entry.Host, entry.ClientIP, entry.Path)
+			if wafMode == "block" {
+				entry.Blocked = true
+				silentBlock(sw)
+				return
+			}
+		}
 	}
 
 	// Per-site/location access control (IP allow/deny + Basic Auth)

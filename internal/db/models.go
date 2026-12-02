@@ -73,6 +73,7 @@ type SiteTemplate struct {
 	CacheForce                 *bool             `json:"cache_force"`
 	CacheAllowCookie           *bool             `json:"cache_allow_cookie"`
 	AuthEnabled                *bool             `json:"auth_enabled"`
+	WAFMode                    *string           `json:"waf_mode"`
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
 
 	CreatedAt time.Time `json:"created_at"`
@@ -114,6 +115,7 @@ type Site struct {
 	CacheForce                 *bool             `json:"cache_force"`
 	CacheAllowCookie           *bool             `json:"cache_allow_cookie"`
 	AuthEnabled                *bool             `json:"auth_enabled"`
+	WAFMode                    *string           `json:"waf_mode"`
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
 
 	// Effective (resolved) fields - computed, not stored
@@ -154,6 +156,7 @@ type SiteLocation struct {
 	CacheTTL                   *int        `json:"cache_ttl"`
 	CacheMaxObjectKB           *int        `json:"cache_max_object_kb"`
 	AuthEnabled                *bool       `json:"auth_enabled"`
+	WAFMode                    *string     `json:"waf_mode"`
 	AuthUsersMode              string      `gorm:"not null;default:inherit" json:"auth_users_mode"`
 	IPRulesMode                string      `gorm:"not null;default:inherit" json:"ip_rules_mode"`
 

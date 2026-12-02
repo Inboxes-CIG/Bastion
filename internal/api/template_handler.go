@@ -74,6 +74,7 @@ type templateRequest struct {
 	CacheForce                 *bool             `json:"cache_force"`
 	CacheAllowCookie           *bool             `json:"cache_allow_cookie"`
 	AuthEnabled                *bool             `json:"auth_enabled"`
+	WAFMode                    *string           `json:"waf_mode"`
 	CustomHeaders              map[string]string `json:"custom_headers"`
 }
 
@@ -146,6 +147,7 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		CacheForce:                 req.CacheForce,
 		CacheAllowCookie:           req.CacheAllowCookie,
 		AuthEnabled:                req.AuthEnabled,
+		WAFMode:                    normalizeWAFMode(req.WAFMode),
 		CustomHeaders:              customHeaders,
 	}
 	if err := h.DB.Create(&t).Error; err != nil {
@@ -221,6 +223,7 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 	t.CacheForce = req.CacheForce
 	t.CacheAllowCookie = req.CacheAllowCookie
 	t.AuthEnabled = req.AuthEnabled
+	t.WAFMode = normalizeWAFMode(req.WAFMode)
 	t.CustomHeaders = customHeaders
 
 	if err := h.DB.Save(&t).Error; err != nil {

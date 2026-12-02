@@ -39,6 +39,7 @@ type locationRequest struct {
 	CacheTTL                   *int      `json:"cache_ttl"`
 	CacheMaxObjectKB           *int      `json:"cache_max_object_kb"`
 	AuthEnabled                *bool     `json:"auth_enabled"`
+	WAFMode                    *string   `json:"waf_mode"`
 	AuthUsersMode              string    `json:"auth_users_mode"`
 	IPRulesMode                string    `json:"ip_rules_mode"`
 }
@@ -169,6 +170,7 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		CacheTTL:                   req.CacheTTL,
 		CacheMaxObjectKB:           req.CacheMaxObjectKB,
 		AuthEnabled:                req.AuthEnabled,
+		WAFMode:                    normalizeWAFMode(req.WAFMode),
 		AuthUsersMode:              authUsersMode,
 		IPRulesMode:                ipRulesMode,
 	}
@@ -263,6 +265,7 @@ func (h *LocationHandler) Update(c *gin.Context) {
 	loc.CacheTTL = req.CacheTTL
 	loc.CacheMaxObjectKB = req.CacheMaxObjectKB
 	loc.AuthEnabled = req.AuthEnabled
+	loc.WAFMode = normalizeWAFMode(req.WAFMode)
 
 	if err := h.DB.Save(&loc).Error; err != nil {
 		InternalError(c, err.Error())

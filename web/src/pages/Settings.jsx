@@ -253,10 +253,10 @@ export default function Settings() {
                 {adminHosts.map(h => <option key={h} value={h}>{h}</option>)}
               </Select>
             </Field>
-            <Field label={t('E-Mail für ACME')} className="flex-1">
-              <Input value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@example.com" />
+            <Field label={t('E-Mail für ACME (optional)')} className="flex-1">
+              <Input value={email} onChange={e=>setEmail(e.target.value)} placeholder={t('leer lassen ist erlaubt')} />
             </Field>
-            <Button variant="success" onClick={issue} disabled={busy || !email || !adminDomain}>
+            <Button variant="success" onClick={issue} disabled={busy || !adminDomain}>
               {busy ? t('Stelle aus...') : (current ? t('Neu ausstellen') : t('Ausstellen'))}
             </Button>
           </div>

@@ -63,7 +63,7 @@ type issueRequest struct {
 	SiteID   string   `json:"site_id"`
 	Domain   string   `json:"domain"`
 	Domains  []string `json:"domains"`
-	Email    string   `json:"email" binding:"required,email"`
+	Email    string   `json:"email" binding:"omitempty,email"`
 	TenantID string   `json:"tenant_id"`
 }
 

@@ -61,6 +61,7 @@ type siteRequest struct {
 	CacheForce         *bool             `json:"cache_force"`
 	CacheAllowCookie   *bool             `json:"cache_allow_cookie"`
 	AuthEnabled        *bool             `json:"auth_enabled"`
+	WAFMode            *string           `json:"waf_mode"`
 	CustomHeaders      map[string]string `json:"custom_headers"`
 }
 
@@ -124,6 +125,7 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		CacheForce:                 req.CacheForce,
 		CacheAllowCookie:           req.CacheAllowCookie,
 		AuthEnabled:                req.AuthEnabled,
+		WAFMode:                    normalizeWAFMode(req.WAFMode),
 		CustomHeaders:              customHeaders,
 		Enabled:                    true,
 	}
@@ -268,6 +270,7 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	site.CacheForce = req.CacheForce
 	site.CacheAllowCookie = req.CacheAllowCookie
 	site.AuthEnabled = req.AuthEnabled
+	site.WAFMode = normalizeWAFMode(req.WAFMode)
 	site.CustomHeaders = customHeaders
 
 	if !templateBelongsToTenant(h.DB, site.TemplateID, site.TenantID) {
@@ -367,6 +370,7 @@ func EffectiveSiteConfig(site db.Site, tmpl *db.SiteTemplate) map[string]interfa
 	cfg["rate_limit_burst"] = getInt(site.RateLimitBurst, nil)
 	cfg["max_body_size_mb"] = getInt(site.MaxBodySizeMB, nil)
 	cfg["custom_headers"] = site.CustomHeaders
+	cfg["waf_mode"] = site.WAFMode
 	if tmpl != nil {
 		if site.GeoIPEnabled == nil {
 			cfg["geoip_enabled"] = tmpl.GeoIPEnabled
@@ -412,6 +416,9 @@ func EffectiveSiteConfig(site db.Site, tmpl *db.SiteTemplate) map[string]interfa
 		}
 		if site.CustomHeaders == nil {
 			cfg["custom_headers"] = tmpl.CustomHeaders
+		}
+		if site.WAFMode == nil {
+			cfg["waf_mode"] = tmpl.WAFMode
 		}
 		if site.UpstreamURL == nil {
 			cfg["upstream_url"] = tmpl.UpstreamURL

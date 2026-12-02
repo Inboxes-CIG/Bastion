@@ -13,7 +13,7 @@ function emptyForm() {
     websocket_enabled: null, compression_enabled: null,
     rate_limit_rps: null, rate_limit_burst: null, max_body_size_mb: null,
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
-    cache_force: null, cache_allow_cookie: null, auth_enabled: null,
+    cache_force: null, cache_allow_cookie: null, auth_enabled: null, waf_mode: null,
     custom_headers: null,
   }
 }
@@ -22,7 +22,7 @@ function emptyLocation() {
   return {
     id: null, path_prefix: '/', enabled: true,
     upstream_url: null, upstream_host: null, upstream_sni_from_host: null, upstream_insecure_skip_verify: null,
-    auth_enabled: null, auth_users_mode: 'inherit', ip_rules_mode: 'inherit',
+    auth_enabled: null, waf_mode: null, auth_users_mode: 'inherit', ip_rules_mode: 'inherit',
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
     rate_limit_rps: null, rate_limit_burst: null,
     geoip_enabled: null, geoip_mode: null, geoip_countries: null,
@@ -148,7 +148,7 @@ export default function SiteDetail() {
       compression_enabled: s.compression_enabled, rate_limit_rps: s.rate_limit_rps, rate_limit_burst: s.rate_limit_burst,
       max_body_size_mb: s.max_body_size_mb,
       cache_enabled: s.cache_enabled, cache_ttl: s.cache_ttl, cache_max_object_kb: s.cache_max_object_kb,
-      cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled,
+      cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled, waf_mode: s.waf_mode,
       custom_headers: s.custom_headers ?? null,
     })
     setCustomHeadersText(JSON.stringify(s.custom_headers || {}, null, 2))
@@ -200,6 +200,7 @@ export default function SiteDetail() {
 
   const tmpl = templates.find(t => t.id === form.template_id) || null
   const currentCert = form.cert_id ? certs.find(c => c.id === form.cert_id) : null
+  const certHeading = currentCert && currentCert.source !== 'letsencrypt' ? t('TLS-Zertifikat') : "Let's Encrypt"
   const issueDomains = [form.domain, ...(form.extra_domains||'').split(',').map(x=>x.trim())].filter(Boolean)
   const hasLocal = issueDomains.some(isLocalDomain)
 
@@ -252,6 +253,7 @@ export default function SiteDetail() {
         upstream_sni_from_host: locForm.upstream_sni_from_host,
         upstream_insecure_skip_verify: locForm.upstream_insecure_skip_verify,
         auth_enabled: locForm.auth_enabled,
+        waf_mode: locForm.waf_mode,
         auth_users_mode: locForm.auth_users_mode || 'inherit',
         ip_rules_mode: locForm.ip_rules_mode || 'inherit',
         cache_enabled: locForm.cache_enabled,
@@ -439,7 +441,7 @@ export default function SiteDetail() {
             <div className="space-y-6">
               <div className="rounded-lg border border-slate-200 p-4">
                 <div className="flex items-center justify-between mb-2">
-                  <h4 className="font-semibold text-slate-800">Let's Encrypt</h4>
+                  <h4 className="font-semibold text-slate-800">{certHeading}</h4>
                   {currentCert ? <Badge variant="green">{t('Zertifikat aktiv')}</Badge> : <Badge variant="slate">{t('kein Zertifikat')}</Badge>}
                 </div>
                 {currentCert && (
@@ -462,10 +464,10 @@ export default function SiteDetail() {
                 ) : (
                   <div className="flex items-end gap-2">
                     <div className="flex-1">
-                      <label className="text-sm text-slate-600 mb-1 block">{t('E-Mail für ACME')}</label>
-                      <Input value={leEmail} onChange={e=>setLeEmail(e.target.value)} placeholder="admin@example.com" />
+                      <label className="text-sm text-slate-600 mb-1 block">{t('E-Mail für ACME (optional)')}</label>
+                      <Input value={leEmail} onChange={e=>setLeEmail(e.target.value)} placeholder={t('leer lassen ist erlaubt')} />
                     </div>
-                    <Button variant="success" onClick={issueLE} disabled={leBusy || !leEmail}>
+                    <Button variant="success" onClick={issueLE} disabled={leBusy}>
                       <Icon name="certs" className="w-4 h-4" /> {leBusy ? t('Stelle aus...') : (currentCert ? t('Neu ausstellen') : t('Ausstellen'))}
                     </Button>
                   </div>
@@ -679,6 +681,15 @@ export default function SiteDetail() {
                   : <Textarea value={customHeadersText} onChange={e=>setCustomHeadersText(e.target.value)} rows={4} placeholder='{"X-Robots-Tag":"noindex"}' />}
                 <div className="text-xs text-slate-400 mt-1">{t('JSON-Objekt, z. B. {"X-Robots-Tag": "noindex"}; leer = keine Header.')}</div>
               </div>
+              <Field label={t('WAF (XSS/SQLi)')} hint={t('Prüft Query, Header und Request-Body auf häufige XSS-/SQLi-Muster. „Nur loggen“ blockiert nicht.')}>
+                <Select value={form.waf_mode === null ? 'inherit' : form.waf_mode}
+                  onChange={e=>setForm({...form,waf_mode:e.target.value === 'inherit' ? null : e.target.value})}>
+                  <option value="inherit">{t('Inherit')}{tmpl?.waf_mode ? ` (${tmpl.waf_mode})` : ''}</option>
+                  <option value="off">{t('Aus')}</option>
+                  <option value="audit">{t('Nur loggen')}</option>
+                  <option value="block">{t('Blockieren')}</option>
+                </Select>
+              </Field>
             </div>
           )}
         </div>
@@ -708,6 +719,15 @@ export default function SiteDetail() {
               <InheritText label={t('Upstream Host / Name')} value={locForm.upstream_host} onChange={v=>setLocForm({...locForm,upstream_host:v})} templateValue={inherited('upstream_host')} placeholder={t('leer = Site-Wert')} />
               <Tri label={t('SNI = aufgerufene Domain')} value={locForm.upstream_sni_from_host} onChange={v=>setLocForm({...locForm,upstream_sni_from_host:v})} templateValue={inherited('upstream_sni_from_host')} inheritLabel="von der Site" />
               <Tri label={t('Upstream-TLS-Zertifikat ignorieren')} value={locForm.upstream_insecure_skip_verify} onChange={v=>setLocForm({...locForm,upstream_insecure_skip_verify:v})} templateValue={inherited('upstream_insecure_skip_verify')} inheritLabel="von der Site" />
+              <Field label={t('WAF (XSS/SQLi)')} hint={t('Prüft Query, Header und Request-Body auf häufige XSS-/SQLi-Muster. „Nur loggen“ blockiert nicht.')}>
+                <Select value={locForm.waf_mode === null ? 'inherit' : locForm.waf_mode}
+                  onChange={e=>setLocForm({...locForm,waf_mode:e.target.value === 'inherit' ? null : e.target.value})}>
+                  <option value="inherit">{t('Inherit')} ({inherited('waf_mode') ?? 'off'})</option>
+                  <option value="off">{t('Aus')}</option>
+                  <option value="audit">{t('Nur loggen')}</option>
+                  <option value="block">{t('Blockieren')}</option>
+                </Select>
+              </Field>
             </div>
 
             <div className="rounded-lg border border-slate-200 p-4 space-y-1">
