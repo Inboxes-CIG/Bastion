@@ -11,6 +11,46 @@ function statusVariant(code) {
   return 'green'
 }
 
+function clientLabel(ua) {
+  if (!ua) return ''
+  const known = [
+    [/Googlebot|Google-InspectionTool|Storebot-Google/i, 'Googlebot'],
+    [/bingbot/i, 'Bingbot'],
+    [/DuckDuckBot/i, 'DuckDuckBot'],
+    [/YandexBot/i, 'YandexBot'],
+    [/Baiduspider/i, 'Baiduspider'],
+    [/Applebot/i, 'Applebot'],
+    [/facebookexternalhit|meta-externalagent|facebot|facebookbot/i, 'Meta'],
+    [/AhrefsBot/i, 'AhrefsBot'],
+    [/SemrushBot/i, 'SemrushBot'],
+    [/MJ12bot/i, 'MJ12bot'],
+    [/PetalBot/i, 'PetalBot'],
+    [/Bytespider/i, 'Bytespider'],
+    [/GPTBot|ChatGPT-User/i, 'OpenAI'],
+    [/ClaudeBot|Claude-Web/i, 'ClaudeBot'],
+    [/CCBot/i, 'CCBot'],
+    [/curl\//i, 'curl'],
+    [/Wget/i, 'Wget'],
+    [/python-requests|python-urllib|aiohttp/i, 'Python'],
+    [/Go-http-client/i, 'Go HTTP'],
+    [/okhttp/i, 'OkHttp'],
+    [/PostmanRuntime/i, 'Postman'],
+  ]
+  for (const [re, label] of known) {
+    if (re.test(ua)) return label
+  }
+  if (/Edg\//i.test(ua)) return 'Edge'
+  if (/OPR\/|Opera/i.test(ua)) return 'Opera'
+  if (/Firefox\//i.test(ua)) return 'Firefox'
+  if (/Chrome\//i.test(ua)) return 'Chrome'
+  if (/Safari\//i.test(ua) && /Version\//i.test(ua)) return 'Safari'
+  if (/bot|crawler|spider|slurp|scraper/i.test(ua)) {
+    const m = ua.match(/([A-Za-z0-9_.-]*(?:bot|crawler|spider))[\/\s]/i)
+    return m ? m[1].slice(0, 24) : 'Bot'
+  }
+  return 'Other'
+}
+
 const STATUS_OPTIONS = ['200', '201', '204', '206', '301', '302', '304', '308', '400', '401', '403', '404', '408', '413', '421', '429', '444', '500', '502', '503']
 
 export default function Logs() {
@@ -156,7 +196,10 @@ export default function Logs() {
                       <div className="font-medium text-slate-800">{e.domain || e.host || '—'}{e.admin && <span className="ml-1 text-[10px] uppercase text-indigo-500">admin</span>}</div>
                       {e.domain && e.host && e.domain !== e.host && <div className="text-xs text-slate-400">{e.host}</div>}
                     </td>
-                    <td className="px-3 py-2 font-mono text-xs text-slate-600">{e.client_ip}</td>
+                    <td className="px-3 py-2">
+                      <div className="font-mono text-xs text-slate-600">{e.client_ip}</div>
+                      <div className="text-[11px] text-slate-400" title={e.user_agent || ''}>{clientLabel(e.user_agent) || '—'}</div>
+                    </td>
                     <td className="px-3 py-2 text-xs text-slate-500">{e.method}</td>
                     <td className="px-3 py-2 text-slate-600 max-w-xs truncate" title={e.path}>{e.path}</td>
                     <td className="px-3 py-2"><Badge variant={statusVariant(e.status)}>{e.status}</Badge></td>
