@@ -382,6 +382,7 @@ const en = {
   'Suche': 'Search',
   'IP, Pfad, Host...': 'IP, path, host...',
   'Bastion ausblenden': 'Hide Bastion',
+  'Bastion-/GUI-Logs ausblenden': 'Hide Bastion/GUI logs',
   'Pausiert': 'Paused',
   'Refresh': 'Refresh',
   'Keine Log-Einträge': 'No log entries',

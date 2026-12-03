@@ -67,7 +67,7 @@ export default function Logs() {
   const [reason, setReason] = useState('')
   const [q, setQ] = useState('')
   const [live, setLive] = useState(true)
-  const [hideAdmin, setHideAdmin] = useState(false)
+  const [hideAdmin, setHideAdmin] = useState(true)
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(100)
   const timer = useRef(null)
@@ -161,7 +161,7 @@ export default function Logs() {
         <div className="flex items-center gap-2">
           {isSuper && (
             <label className="flex items-center gap-2 text-sm text-slate-600 mr-2">
-              <input type="checkbox" checked={hideAdmin} onChange={e=>{ setHideAdmin(e.target.checked); setPage(0) }} /> {t('Bastion ausblenden')}
+              <input type="checkbox" checked={hideAdmin} onChange={e=>{ setHideAdmin(e.target.checked); setPage(0) }} /> {t('Bastion-/GUI-Logs ausblenden')}
             </label>
           )}
           <Button variant={live ? 'success' : 'secondary'} onClick={()=>setLive(!live)}>
