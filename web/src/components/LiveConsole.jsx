@@ -23,10 +23,6 @@ export default function LiveConsole() {
   useEffect(() => { pausedRef.current = paused }, [paused])
 
   useEffect(() => {
-    if (paused) {
-      setStatus('paused')
-      return
-    }
     let cancelled = false
     const controller = new AbortController()
     setStatus('connecting')
@@ -74,7 +70,7 @@ export default function LiveConsole() {
       cancelled = true
       controller.abort()
     }
-  }, [paused, nonce])
+  }, [nonce])
 
   useEffect(() => {
     if (follow && scrollRef.current) {
@@ -103,7 +99,7 @@ export default function LiveConsole() {
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setPaused(p => !p)}>{paused ? t('Fortsetzen') : t('Pause')}</Button>
           <Button variant={follow ? 'success' : 'secondary'} onClick={() => setFollow(f => !f)}>{follow ? t('Folgen: an') : t('Folgen: aus')}</Button>
-          <Button variant="secondary" onClick={() => setNonce(n => n + 1)}>{t('Neu verbinden')}</Button>
+          <Button variant="secondary" onClick={() => { setLines([]); setNonce(n => n + 1) }}>{t('Neu verbinden')}</Button>
           <Button variant="secondary" onClick={() => setLines([])}>{t('Leeren')}</Button>
         </div>
       </div>
