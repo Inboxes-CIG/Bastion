@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, getUser } from '../api.js'
-import { Card, Button, Input, Textarea, Select, Field, Modal, Table, Alert, EmptyState, Spinner, Badge } from '../components/UI.jsx'
+import { Card, Button, Input, Textarea, Select, Field, Modal, Table, Alert, EmptyState, Spinner, Badge, Toggle } from '../components/UI.jsx'
 import Icon from '../components/Icon.jsx'
 import { t } from '../i18n.js'
 
@@ -10,6 +10,8 @@ export default function Certificates() {
   const [err, setErr] = useState('')
   const [openUpload, setOpenUpload] = useState(false)
   const [form, setForm] = useState({ domain:'', cert_pem:'', key_pem:'', tenant_id:'' })
+  const [editing, setEditing] = useState(null)
+  const [editForm, setEditForm] = useState({ domain:'', tenant_id:'', auto_renew:false })
   const [msg, setMsg] = useState('')
 
   const cu = getUser()
@@ -24,6 +26,25 @@ export default function Certificates() {
     catch(e) { setMsg(e.message) }
   }
   const del = async (id) => { if (!confirm(t('Zertifikat löschen?'))) return; await api('/certificates/'+id, { method:'DELETE' }); load() }
+  const openEdit = (c) => {
+    setMsg('')
+    setEditing(c)
+    setEditForm({ domain: c.domain, tenant_id: c.tenant_id, auto_renew: !!c.auto_renew })
+  }
+  const saveEdit = async () => {
+    try {
+      await api('/certificates/'+editing.id, {
+        method: 'PUT',
+        body: JSON.stringify({
+          domain: editForm.domain,
+          tenant_id: isSuper ? editForm.tenant_id : myTenantId,
+          auto_renew: editForm.auto_renew,
+        }),
+      })
+      setEditing(null)
+      load()
+    } catch (e) { setMsg(e.message) }
+  }
   const fmt = (d) => d ? new Date(d).toLocaleDateString() : '—'
 
   if (err) return <Alert variant="error">{err}</Alert>
@@ -47,7 +68,10 @@ export default function Certificates() {
               <td className="px-4 py-3"><Badge variant={c.source==='letsencrypt'?'green':'slate'}>{c.source}</Badge></td>
               <td className="px-4 py-3 text-sm text-slate-600">{fmt(c.not_after)}</td>
               <td className="px-4 py-3 text-sm">{c.auto_renew?t('Ja'):'—'}</td>
-              <td className="px-4 py-3 text-right"><button onClick={()=>del(c.id)} className="p-1.5 text-slate-400 hover:text-red-600"><Icon name="trash" className="w-4 h-4" stroke /></button></td>
+              <td className="px-4 py-3 text-right">
+                <button onClick={()=>openEdit(c)} className="p-1.5 text-slate-400 hover:text-indigo-600" title={t('Zertifikat bearbeiten')}><Icon name="edit" className="w-4 h-4" stroke /></button>
+                <button onClick={()=>del(c.id)} className="p-1.5 text-slate-400 hover:text-red-600" title={t('Zertifikat löschen')}><Icon name="trash" className="w-4 h-4" stroke /></button>
+              </td>
             </tr>
           )} />
         )}
@@ -66,6 +90,26 @@ export default function Certificates() {
               <Select value={myTenantId} disabled>{tenants.filter(tn=>tn.id===myTenantId).map(tn=><option key={tn.id} value={tn.id}>{tn.name}</option>)}</Select>
             )}
           </Field>
+        </div>
+      </Modal>
+
+      <Modal open={!!editing} onClose={()=>setEditing(null)} title={t('Zertifikat bearbeiten')}
+        footer={<><Button variant="secondary" onClick={()=>setEditing(null)}>{t('Abbrechen')}</Button><Button onClick={saveEdit}>{t('Speichern')}</Button></>}>
+        <div className="space-y-4">
+          <Field label={t('Domain')} hint={editing?.source==='letsencrypt' ? t('Bei Let\'s-Encrypt-Zertifikaten ist die Domain durch das Zertifikat vorgegeben.') : undefined}>
+            <Input value={editForm.domain} onChange={e=>setEditForm({...editForm,domain:e.target.value})} disabled={editing?.source==='letsencrypt'} />
+          </Field>
+          <Field label={t('Tenant')}>
+            {isSuper ? (
+              <Select value={editForm.tenant_id} onChange={e=>setEditForm({...editForm,tenant_id:e.target.value})}>
+                {tenants.map(tn=><option key={tn.id} value={tn.id}>{tn.name}</option>)}
+              </Select>
+            ) : (
+              <Select value={myTenantId} disabled>{tenants.filter(tn=>tn.id===myTenantId).map(tn=><option key={tn.id} value={tn.id}>{tn.name}</option>)}</Select>
+            )}
+          </Field>
+          <Toggle checked={!!editForm.auto_renew} onChange={v=>setEditForm({...editForm,auto_renew:v})} label={t('Auto-Renew')} />
+          <div className="text-xs text-slate-400">{t('Zertifikat und Schlüssel können nicht hier ersetzt werden; dafür neu hochladen.')}</div>
         </div>
       </Modal>
     </div>

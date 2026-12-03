@@ -188,6 +188,7 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.GET("/certificates/:id", certH.Get)
 			protected.POST("/certificates", auth.RequireRole("superadmin", "tenant_admin"), certH.Upload)
 			protected.POST("/certificates/issue", auth.RequireRole("superadmin", "tenant_admin"), certH.Issue)
+			protected.PUT("/certificates/:id", auth.RequireRole("superadmin", "tenant_admin"), certH.Update)
 			protected.DELETE("/certificates/:id", auth.RequireRole("superadmin", "tenant_admin"), certH.Delete)
 
 			protected.GET("/sites/:id/locations", locH.List)

@@ -204,7 +204,7 @@ export default function Logs() {
                     <td className="px-3 py-2 text-xs text-slate-500">{e.method}</td>
                     <td className="px-3 py-2 text-slate-600 max-w-xs truncate" title={e.path}>{e.path}</td>
                     <td className="px-3 py-2"><Badge variant={statusVariant(e.status)}>{e.status}</Badge></td>
-                    <td className="px-3 py-2">{e.blocked ? <Badge variant="red">{e.block_reason || t('blocked')}</Badge> : ((e.block_reason||'').startsWith('waf_') ? <Badge variant="amber">{e.block_reason}</Badge> : <span className="text-slate-300">-</span>)}</td>
+                    <td className="px-3 py-2">{e.blocked ? <Badge variant="red">{e.block_reason || t('blocked')}</Badge> : (/^(waf_|filter:)/.test(e.block_reason||'') ? <Badge variant="amber">{e.block_reason}</Badge> : <span className="text-slate-300">-</span>)}</td>
                     <td className="px-3 py-2 text-right text-xs text-slate-500">{e.duration_ms} ms</td>
                   </tr>
                 ))}

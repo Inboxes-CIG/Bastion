@@ -41,6 +41,19 @@ type User struct {
 	DeletedAt          gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
+// CustomFilter is a deterministic site/template/location rule. Conditions are
+// ANDed; the first matching rule wins. Action is block (silent 444) or log.
+type CustomFilter struct {
+	Name           string `json:"name"`
+	Enabled        bool   `json:"enabled"`
+	Action         string `json:"action"`
+	UserAgentMatch string `json:"user_agent_match"`
+	UserAgentValue string `json:"user_agent_value"`
+	PathMatch      string `json:"path_match"`
+	PathValue      string `json:"path_value"`
+	Method         string `json:"method"`
+}
+
 // SiteTemplate defines reusable site configuration defaults.
 type SiteTemplate struct {
 	ID          uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
@@ -75,6 +88,7 @@ type SiteTemplate struct {
 	AuthEnabled                *bool             `json:"auth_enabled"`
 	WAFMode                    *string           `json:"waf_mode"`
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
+	CustomFilters              []CustomFilter    `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -117,6 +131,7 @@ type Site struct {
 	AuthEnabled                *bool             `json:"auth_enabled"`
 	WAFMode                    *string           `json:"waf_mode"`
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
+	CustomFilters              []CustomFilter    `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
 
 	// Effective (resolved) fields - computed, not stored
 	// Cert reference
@@ -141,24 +156,25 @@ type SiteLocation struct {
 	PathPrefix string    `gorm:"not null" json:"path_prefix"`
 	Enabled    bool      `gorm:"not null" json:"enabled"`
 
-	UpstreamURL                *string     `json:"upstream_url"`
-	UpstreamHost               *string     `json:"upstream_host"`
-	UpstreamSNIFromHost        *bool       `json:"upstream_sni_from_host"`
-	UpstreamInsecureSkipVerify *bool       `json:"upstream_insecure_skip_verify"`
-	UpstreamAllowPrivate       bool        `json:"-"`
-	GeoIPEnabled               *bool       `json:"geoip_enabled"`
-	GeoIPMode                  *string     `json:"geoip_mode"`
-	GeoIPCountries             StringArray `gorm:"type:jsonb" json:"geoip_countries"`
-	HTTP3Enabled               *bool       `json:"http3_enabled"`
-	RateLimitRPS               *int        `json:"rate_limit_rps"`
-	RateLimitBurst             *int        `json:"rate_limit_burst"`
-	CacheEnabled               *bool       `json:"cache_enabled"`
-	CacheTTL                   *int        `json:"cache_ttl"`
-	CacheMaxObjectKB           *int        `json:"cache_max_object_kb"`
-	AuthEnabled                *bool       `json:"auth_enabled"`
-	WAFMode                    *string     `json:"waf_mode"`
-	AuthUsersMode              string      `gorm:"not null;default:inherit" json:"auth_users_mode"`
-	IPRulesMode                string      `gorm:"not null;default:inherit" json:"ip_rules_mode"`
+	UpstreamURL                *string        `json:"upstream_url"`
+	UpstreamHost               *string        `json:"upstream_host"`
+	UpstreamSNIFromHost        *bool          `json:"upstream_sni_from_host"`
+	UpstreamInsecureSkipVerify *bool          `json:"upstream_insecure_skip_verify"`
+	UpstreamAllowPrivate       bool           `json:"-"`
+	GeoIPEnabled               *bool          `json:"geoip_enabled"`
+	GeoIPMode                  *string        `json:"geoip_mode"`
+	GeoIPCountries             StringArray    `gorm:"type:jsonb" json:"geoip_countries"`
+	HTTP3Enabled               *bool          `json:"http3_enabled"`
+	RateLimitRPS               *int           `json:"rate_limit_rps"`
+	RateLimitBurst             *int           `json:"rate_limit_burst"`
+	CacheEnabled               *bool          `json:"cache_enabled"`
+	CacheTTL                   *int           `json:"cache_ttl"`
+	CacheMaxObjectKB           *int           `json:"cache_max_object_kb"`
+	AuthEnabled                *bool          `json:"auth_enabled"`
+	WAFMode                    *string        `json:"waf_mode"`
+	CustomFilters              []CustomFilter `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
+	AuthUsersMode              string         `gorm:"not null;default:inherit" json:"auth_users_mode"`
+	IPRulesMode                string         `gorm:"not null;default:inherit" json:"ip_rules_mode"`
 
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`

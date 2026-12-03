@@ -42,27 +42,28 @@ type siteRequest struct {
 	Enabled                    *bool    `json:"enabled"`
 
 	// Override fields (nil = inherit from template)
-	GeoIPEnabled       *bool             `json:"geoip_enabled"`
-	GeoIPMode          *string           `json:"geoip_mode"`
-	GeoIPCountries     *[]string         `json:"geoip_countries"`
-	HTTP2Enabled       *bool             `json:"http2_enabled"`
-	HTTP3Enabled       *bool             `json:"http3_enabled"`
-	ForceHTTPS         *bool             `json:"force_https"`
-	HSTSEnabled        *bool             `json:"hsts_enabled"`
-	HSTSMaxAge         *int              `json:"hsts_max_age"`
-	WebSocketEnabled   *bool             `json:"websocket_enabled"`
-	CompressionEnabled *bool             `json:"compression_enabled"`
-	RateLimitRPS       *int              `json:"rate_limit_rps"`
-	RateLimitBurst     *int              `json:"rate_limit_burst"`
-	MaxBodySizeMB      *int              `json:"max_body_size_mb"`
-	CacheEnabled       *bool             `json:"cache_enabled"`
-	CacheTTL           *int              `json:"cache_ttl"`
-	CacheMaxObjectKB   *int              `json:"cache_max_object_kb"`
-	CacheForce         *bool             `json:"cache_force"`
-	CacheAllowCookie   *bool             `json:"cache_allow_cookie"`
-	AuthEnabled        *bool             `json:"auth_enabled"`
-	WAFMode            *string           `json:"waf_mode"`
-	CustomHeaders      map[string]string `json:"custom_headers"`
+	GeoIPEnabled       *bool              `json:"geoip_enabled"`
+	GeoIPMode          *string            `json:"geoip_mode"`
+	GeoIPCountries     *[]string          `json:"geoip_countries"`
+	HTTP2Enabled       *bool              `json:"http2_enabled"`
+	HTTP3Enabled       *bool              `json:"http3_enabled"`
+	ForceHTTPS         *bool              `json:"force_https"`
+	HSTSEnabled        *bool              `json:"hsts_enabled"`
+	HSTSMaxAge         *int               `json:"hsts_max_age"`
+	WebSocketEnabled   *bool              `json:"websocket_enabled"`
+	CompressionEnabled *bool              `json:"compression_enabled"`
+	RateLimitRPS       *int               `json:"rate_limit_rps"`
+	RateLimitBurst     *int               `json:"rate_limit_burst"`
+	MaxBodySizeMB      *int               `json:"max_body_size_mb"`
+	CacheEnabled       *bool              `json:"cache_enabled"`
+	CacheTTL           *int               `json:"cache_ttl"`
+	CacheMaxObjectKB   *int               `json:"cache_max_object_kb"`
+	CacheForce         *bool              `json:"cache_force"`
+	CacheAllowCookie   *bool              `json:"cache_allow_cookie"`
+	AuthEnabled        *bool              `json:"auth_enabled"`
+	WAFMode            *string            `json:"waf_mode"`
+	CustomHeaders      map[string]string  `json:"custom_headers"`
+	CustomFilters      *[]db.CustomFilter `json:"custom_filters"`
 }
 
 func (h *SiteHandler) Create(c *gin.Context) {
@@ -70,6 +71,12 @@ func (h *SiteHandler) Create(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		BadRequest(c, err.Error())
 		return
+	}
+	if req.CustomFilters != nil {
+		if err := validateCustomFilters(*req.CustomFilters); err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
 	}
 	customHeaders, err := httpheaders.Sanitize(req.CustomHeaders)
 	if err != nil {
@@ -127,6 +134,7 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		AuthEnabled:                req.AuthEnabled,
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
 		CustomHeaders:              customHeaders,
+		CustomFilters:              filterList(req.CustomFilters),
 		Enabled:                    true,
 	}
 	if req.Enabled != nil {
@@ -203,6 +211,12 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
+	if req.CustomFilters != nil {
+		if err := validateCustomFilters(*req.CustomFilters); err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+	}
 	customHeaders, err := httpheaders.Sanitize(req.CustomHeaders)
 	if err != nil {
 		BadRequest(c, err.Error())
@@ -272,6 +286,7 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	site.AuthEnabled = req.AuthEnabled
 	site.WAFMode = normalizeWAFMode(req.WAFMode)
 	site.CustomHeaders = customHeaders
+	site.CustomFilters = filterList(req.CustomFilters)
 
 	if !templateBelongsToTenant(h.DB, site.TemplateID, site.TenantID) {
 		BadRequest(c, "template does not belong to the tenant")
@@ -371,6 +386,7 @@ func EffectiveSiteConfig(site db.Site, tmpl *db.SiteTemplate) map[string]interfa
 	cfg["max_body_size_mb"] = getInt(site.MaxBodySizeMB, nil)
 	cfg["custom_headers"] = site.CustomHeaders
 	cfg["waf_mode"] = site.WAFMode
+	cfg["custom_filters"] = site.CustomFilters
 	if tmpl != nil {
 		if site.GeoIPEnabled == nil {
 			cfg["geoip_enabled"] = tmpl.GeoIPEnabled
@@ -419,6 +435,9 @@ func EffectiveSiteConfig(site db.Site, tmpl *db.SiteTemplate) map[string]interfa
 		}
 		if site.WAFMode == nil {
 			cfg["waf_mode"] = tmpl.WAFMode
+		}
+		if site.CustomFilters == nil {
+			cfg["custom_filters"] = tmpl.CustomFilters
 		}
 		if site.UpstreamURL == nil {
 			cfg["upstream_url"] = tmpl.UpstreamURL

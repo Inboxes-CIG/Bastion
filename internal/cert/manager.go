@@ -22,7 +22,7 @@ import (
 )
 
 type Manager struct {
-	DB      *gorm.DB
+	DB       *gorm.DB
 	mu       sync.RWMutex
 	cache    map[string]*tls.Certificate
 	Default  *tls.Certificate
@@ -147,6 +147,17 @@ func (m *Manager) Delete(domain string) error {
 
 // DeleteByID removes a certificate, all of its SANs from the cache, and clears
 // any site references so the site does not point to a deleted cert.
+// ForgetDomain removes one label from the SNI cache. Used when a certificate's
+// display domain is changed; SAN mappings remain intact.
+func (m *Manager) ForgetDomain(domain string) {
+	if domain == "" {
+		return
+	}
+	m.mu.Lock()
+	delete(m.cache, strings.ToLower(domain))
+	m.mu.Unlock()
+}
+
 func (m *Manager) DeleteByID(id uuid.UUID) error {
 	var cert db.Certificate
 	if err := m.DB.First(&cert, "id = ?", id).Error; err != nil {

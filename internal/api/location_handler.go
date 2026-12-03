@@ -25,23 +25,24 @@ type locationRequest struct {
 	PathPrefix string `json:"path_prefix"`
 	Enabled    *bool  `json:"enabled"`
 
-	UpstreamURL                *string   `json:"upstream_url"`
-	UpstreamHost               *string   `json:"upstream_host"`
-	UpstreamSNIFromHost        *bool     `json:"upstream_sni_from_host"`
-	UpstreamInsecureSkipVerify *bool     `json:"upstream_insecure_skip_verify"`
-	GeoIPEnabled               *bool     `json:"geoip_enabled"`
-	GeoIPMode                  *string   `json:"geoip_mode"`
-	GeoIPCountries             *[]string `json:"geoip_countries"`
-	HTTP3Enabled               *bool     `json:"http3_enabled"`
-	RateLimitRPS               *int      `json:"rate_limit_rps"`
-	RateLimitBurst             *int      `json:"rate_limit_burst"`
-	CacheEnabled               *bool     `json:"cache_enabled"`
-	CacheTTL                   *int      `json:"cache_ttl"`
-	CacheMaxObjectKB           *int      `json:"cache_max_object_kb"`
-	AuthEnabled                *bool     `json:"auth_enabled"`
-	WAFMode                    *string   `json:"waf_mode"`
-	AuthUsersMode              string    `json:"auth_users_mode"`
-	IPRulesMode                string    `json:"ip_rules_mode"`
+	UpstreamURL                *string            `json:"upstream_url"`
+	UpstreamHost               *string            `json:"upstream_host"`
+	UpstreamSNIFromHost        *bool              `json:"upstream_sni_from_host"`
+	UpstreamInsecureSkipVerify *bool              `json:"upstream_insecure_skip_verify"`
+	GeoIPEnabled               *bool              `json:"geoip_enabled"`
+	GeoIPMode                  *string            `json:"geoip_mode"`
+	GeoIPCountries             *[]string          `json:"geoip_countries"`
+	HTTP3Enabled               *bool              `json:"http3_enabled"`
+	RateLimitRPS               *int               `json:"rate_limit_rps"`
+	RateLimitBurst             *int               `json:"rate_limit_burst"`
+	CacheEnabled               *bool              `json:"cache_enabled"`
+	CacheTTL                   *int               `json:"cache_ttl"`
+	CacheMaxObjectKB           *int               `json:"cache_max_object_kb"`
+	AuthEnabled                *bool              `json:"auth_enabled"`
+	WAFMode                    *string            `json:"waf_mode"`
+	CustomFilters              *[]db.CustomFilter `json:"custom_filters"`
+	AuthUsersMode              string             `json:"auth_users_mode"`
+	IPRulesMode                string             `json:"ip_rules_mode"`
 }
 
 func normalizeAccessMode(v, def string) (string, bool) {
@@ -122,6 +123,12 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
+	if req.CustomFilters != nil {
+		if err := validateCustomFilters(*req.CustomFilters); err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+	}
 	prefix, err := normalizePathPrefix(req.PathPrefix)
 	if err != nil {
 		BadRequest(c, err.Error())
@@ -171,6 +178,7 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		CacheMaxObjectKB:           req.CacheMaxObjectKB,
 		AuthEnabled:                req.AuthEnabled,
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
+		CustomFilters:              filterList(req.CustomFilters),
 		AuthUsersMode:              authUsersMode,
 		IPRulesMode:                ipRulesMode,
 	}
@@ -204,6 +212,12 @@ func (h *LocationHandler) Update(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		BadRequest(c, err.Error())
 		return
+	}
+	if req.CustomFilters != nil {
+		if err := validateCustomFilters(*req.CustomFilters); err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
 	}
 	if strings.TrimSpace(req.PathPrefix) != "" {
 		prefix, err := normalizePathPrefix(req.PathPrefix)
@@ -266,6 +280,7 @@ func (h *LocationHandler) Update(c *gin.Context) {
 	loc.CacheMaxObjectKB = req.CacheMaxObjectKB
 	loc.AuthEnabled = req.AuthEnabled
 	loc.WAFMode = normalizeWAFMode(req.WAFMode)
+	loc.CustomFilters = filterList(req.CustomFilters)
 
 	if err := h.DB.Save(&loc).Error; err != nil {
 		InternalError(c, err.Error())

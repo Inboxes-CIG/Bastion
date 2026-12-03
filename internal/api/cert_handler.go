@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -57,6 +58,79 @@ func (h *CertHandler) Upload(c *gin.Context) {
 		return
 	}
 	Created(c, gin.H{"domain": req.Domain, "status": "uploaded"})
+}
+
+type certUpdateRequest struct {
+	Domain    *string `json:"domain"`
+	TenantID  *string `json:"tenant_id"`
+	AutoRenew *bool   `json:"auto_renew"`
+}
+
+func (h *CertHandler) Update(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		BadRequest(c, "invalid id")
+		return
+	}
+	var cert db.Certificate
+	if err := h.DB.First(&cert, "id = ?", id).Error; err != nil {
+		NotFound(c, "cert not found")
+		return
+	}
+	if !canAccessTenant(c, &cert.TenantID) {
+		NotFound(c, "cert not found")
+		return
+	}
+	cl := auth.ClaimsFromContext(c)
+	if cl == nil {
+		Unauthorized(c, "unauthorized")
+		return
+	}
+	var req certUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+
+	oldDomain := cert.Domain
+	if req.Domain != nil {
+		d := strings.TrimSpace(*req.Domain)
+		if d == "" {
+			BadRequest(c, "domain required")
+			return
+		}
+		cert.Domain = d
+	}
+	if req.TenantID != nil {
+		tid, err := uuid.Parse(*req.TenantID)
+		if err != nil {
+			BadRequest(c, "invalid tenant_id")
+			return
+		}
+		if cl.RoleName != "superadmin" && (cl.TenantID == nil || *cl.TenantID != tid) {
+			Forbidden(c, "forbidden")
+			return
+		}
+		var tenant db.Tenant
+		if err := h.DB.First(&tenant, "id = ?", tid).Error; err != nil {
+			BadRequest(c, "tenant not found")
+			return
+		}
+		cert.TenantID = tid
+	}
+	if req.AutoRenew != nil {
+		cert.AutoRenew = *req.AutoRenew
+	}
+	if err := h.DB.Save(&cert).Error; err != nil {
+		InternalError(c, err.Error())
+		return
+	}
+	if oldDomain != "" && !strings.EqualFold(oldDomain, cert.Domain) {
+		h.Certs.ForgetDomain(oldDomain)
+		_ = h.Certs.LoadAll()
+	}
+	audit.SetDetail(c, "Zertifikat \""+cert.Domain+"\" geändert")
+	OK(c, cert)
 }
 
 type issueRequest struct {

@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { api, getUser } from '../api.js'
 import { Button, Input, Select, Field, Card, Toggle, Spinner, Alert, Badge, MultiSelect, Modal, Textarea } from '../components/UI.jsx'
 import Icon from '../components/Icon.jsx'
+import FilterEditor from '../components/FilterEditor.jsx'
 import { t } from '../i18n.js'
 
 function emptyForm() {
@@ -14,7 +15,7 @@ function emptyForm() {
     rate_limit_rps: null, rate_limit_burst: null, max_body_size_mb: null,
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
     cache_force: null, cache_allow_cookie: null, auth_enabled: null, waf_mode: null,
-    custom_headers: null,
+    custom_filters: null, custom_headers: null,
   }
 }
 
@@ -22,7 +23,7 @@ function emptyLocation() {
   return {
     id: null, path_prefix: '/', enabled: true,
     upstream_url: null, upstream_host: null, upstream_sni_from_host: null, upstream_insecure_skip_verify: null,
-    auth_enabled: null, waf_mode: null, auth_users_mode: 'inherit', ip_rules_mode: 'inherit',
+    auth_enabled: null, waf_mode: null, custom_filters: null, auth_users_mode: 'inherit', ip_rules_mode: 'inherit',
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
     rate_limit_rps: null, rate_limit_burst: null,
     geoip_enabled: null, geoip_mode: null, geoip_countries: null,
@@ -39,6 +40,7 @@ const TABS = [
   { id: 'geoip', label: t('GeoIP') },
   { id: 'cache', label: t('Cache') },
   { id: 'access', label: t('Zugriff') },
+  { id: 'filters', label: t('Filter') },
   { id: 'advanced', label: t('Erweitert') },
 ]
 
@@ -149,7 +151,7 @@ export default function SiteDetail() {
       max_body_size_mb: s.max_body_size_mb,
       cache_enabled: s.cache_enabled, cache_ttl: s.cache_ttl, cache_max_object_kb: s.cache_max_object_kb,
       cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled, waf_mode: s.waf_mode,
-      custom_headers: s.custom_headers ?? null,
+      custom_filters: s.custom_filters ?? null, custom_headers: s.custom_headers ?? null,
     })
     setCustomHeadersText(JSON.stringify(s.custom_headers || {}, null, 2))
   }
@@ -254,6 +256,7 @@ export default function SiteDetail() {
         upstream_insecure_skip_verify: locForm.upstream_insecure_skip_verify,
         auth_enabled: locForm.auth_enabled,
         waf_mode: locForm.waf_mode,
+        custom_filters: locForm.custom_filters,
         auth_users_mode: locForm.auth_users_mode || 'inherit',
         ip_rules_mode: locForm.ip_rules_mode || 'inherit',
         cache_enabled: locForm.cache_enabled,
@@ -647,6 +650,28 @@ export default function SiteDetail() {
             </div>
           )}
 
+          {tab === 'filters' && (
+            <div className="space-y-4">
+              <Alert variant="info">{t('Custom-Filter werden nach der globalen Allowlist geprüft. Eine allowlistete IP bleibt daher ausgenommen. Regeln ersetzen die Template-Regeln, sobald eigene Filter gesetzt sind.')}</Alert>
+              {form.custom_filters === null ? (
+                <div className="rounded-lg border border-slate-200 p-4 space-y-3">
+                  <div className="text-sm text-slate-600">{t('Es gelten die Filter des Templates.')}</div>
+                  <FilterEditor rules={tmpl?.custom_filters || []} readOnly />
+                  <Button variant="secondary" onClick={() => setForm({ ...form, custom_filters: (tmpl?.custom_filters || []).map(r => ({ ...r })) })}>
+                    {t('Eigene Filter verwenden')}
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <FilterEditor rules={form.custom_filters} onChange={v => setForm({ ...form, custom_filters: v })} />
+                  <Button variant="secondary" onClick={() => setForm({ ...form, custom_filters: null })}>
+                    {t('Template-Filter erben')}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+
           {tab === 'advanced' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <InheritText label="Upstream URL" value={form.upstream_url} onChange={v=>setForm({...form,upstream_url:v})} templateValue={tmpl?.upstream_url} placeholder="http://backend:8080" />
@@ -728,6 +753,25 @@ export default function SiteDetail() {
                   <option value="block">{t('Blockieren')}</option>
                 </Select>
               </Field>
+              <div className="sm:col-span-2 rounded-lg border border-slate-200 p-4 space-y-3">
+                <div className="text-sm font-semibold text-slate-800">{t('Benutzerdefinierte Filter')}</div>
+                {locForm.custom_filters === null ? (
+                  <>
+                    <div className="text-xs text-slate-500">{t('Es gelten die Filter der Site bzw. des Templates.')}</div>
+                    <FilterEditor rules={inherited('custom_filters') || []} readOnly />
+                    <Button variant="secondary" onClick={() => setLocForm({ ...locForm, custom_filters: (inherited('custom_filters') || []).map(r => ({ ...r })) })}>
+                      {t('Eigene Filter verwenden')}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <FilterEditor rules={locForm.custom_filters} onChange={v => setLocForm({ ...locForm, custom_filters: v })} />
+                    <Button variant="secondary" onClick={() => setLocForm({ ...locForm, custom_filters: null })}>
+                      {t('Site-/Template-Filter erben')}
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
 
             <div className="rounded-lg border border-slate-200 p-4 space-y-1">

@@ -23,6 +23,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
+	"github.com/inboxes-cig/bastion/internal/customfilter"
 	"github.com/inboxes-cig/bastion/internal/db"
 	"github.com/inboxes-cig/bastion/internal/extblocklist"
 	"github.com/inboxes-cig/bastion/internal/geoip"
@@ -45,6 +46,7 @@ type Server struct {
 	Log                  *accesslog.Logger
 	IPList               *iplist.List
 	External             *extblocklist.Manager
+	Filters              *customfilter.Cache
 	RateLimiter          *ratelimit.Limiter
 	Cache                *cache.Cache
 	HTTP3Enabled         bool
@@ -118,7 +120,7 @@ func NewServer(db *gorm.DB, cm *cert.Manager, g *geoip.Lookup, cs *crowdsec.Clie
 	}
 	insecure := base.Clone()
 	insecure.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
-	return &Server{DB: db, Certs: cm, GeoIP: g, CrowdSec: cs, Log: lg, IPList: il, RateLimiter: rl, Cache: ca, InsecureTransport: insecure, HTTPAddr: httpAddr, HTTPSAddr: httpsAddr, AdminHosts: ah}
+	return &Server{DB: db, Certs: cm, GeoIP: g, CrowdSec: cs, Log: lg, IPList: il, Filters: customfilter.NewCache(), RateLimiter: rl, Cache: ca, InsecureTransport: insecure, HTTPAddr: httpAddr, HTTPSAddr: httpsAddr, AdminHosts: ah}
 }
 
 // statusRecorder captures status code and bytes for access logging while
@@ -586,6 +588,30 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		customHeaders = tmpl.CustomHeaders
 	}
 	httpheaders.Apply(sw.Header(), customHeaders)
+
+	var filterRules []db.CustomFilter
+	if loc.CustomFilters != nil {
+		filterRules = loc.CustomFilters
+	} else if site.CustomFilters != nil {
+		filterRules = site.CustomFilters
+	} else if tmpl != nil {
+		filterRules = tmpl.CustomFilters
+	}
+	// Custom filters are explicit site rules, but the global allowlist stays
+	// the highest-priority escape hatch.
+	if !allowed && len(filterRules) > 0 {
+		if set := s.Filters.Get(filterRules); set != nil {
+			if rule, ok := set.Match(r.UserAgent(), r.URL.Path, r.Method); ok {
+				entry.BlockReason = "filter:" + rule.Name
+				log.Printf("custom filter: match=%q action=%s host=%s ip=%s path=%s", rule.Name, rule.Action, entry.Host, entry.ClientIP, entry.Path)
+				if rule.Action != "log" {
+					entry.Blocked = true
+					silentBlock(sw)
+					return
+				}
+			}
+		}
+	}
 
 	// Upstream responses are copied into the same header map; clear the early
 	// values first so ModifyResponse/Add do not produce duplicates.

@@ -48,34 +48,35 @@ func (h *TemplateHandler) Get(c *gin.Context) {
 }
 
 type templateRequest struct {
-	TenantID                   string            `json:"tenant_id"`
-	Name                       string            `json:"name" binding:"required"`
-	Description                string            `json:"description"`
-	UpstreamURL                *string           `json:"upstream_url"`
-	UpstreamHost               *string           `json:"upstream_host"`
-	UpstreamSNIFromHost        *bool             `json:"upstream_sni_from_host"`
-	UpstreamInsecureSkipVerify *bool             `json:"upstream_insecure_skip_verify"`
-	GeoIPEnabled               *bool             `json:"geoip_enabled"`
-	GeoIPMode                  *string           `json:"geoip_mode"`
-	GeoIPCountries             []string          `json:"geoip_countries"`
-	HTTP2Enabled               *bool             `json:"http2_enabled"`
-	HTTP3Enabled               *bool             `json:"http3_enabled"`
-	ForceHTTPS                 *bool             `json:"force_https"`
-	HSTSEnabled                *bool             `json:"hsts_enabled"`
-	HSTSMaxAge                 *int              `json:"hsts_max_age"`
-	WebSocketEnabled           *bool             `json:"websocket_enabled"`
-	CompressionEnabled         *bool             `json:"compression_enabled"`
-	RateLimitRPS               *int              `json:"rate_limit_rps"`
-	RateLimitBurst             *int              `json:"rate_limit_burst"`
-	MaxBodySizeMB              *int              `json:"max_body_size_mb"`
-	CacheEnabled               *bool             `json:"cache_enabled"`
-	CacheTTL                   *int              `json:"cache_ttl"`
-	CacheMaxObjectKB           *int              `json:"cache_max_object_kb"`
-	CacheForce                 *bool             `json:"cache_force"`
-	CacheAllowCookie           *bool             `json:"cache_allow_cookie"`
-	AuthEnabled                *bool             `json:"auth_enabled"`
-	WAFMode                    *string           `json:"waf_mode"`
-	CustomHeaders              map[string]string `json:"custom_headers"`
+	TenantID                   string             `json:"tenant_id"`
+	Name                       string             `json:"name" binding:"required"`
+	Description                string             `json:"description"`
+	UpstreamURL                *string            `json:"upstream_url"`
+	UpstreamHost               *string            `json:"upstream_host"`
+	UpstreamSNIFromHost        *bool              `json:"upstream_sni_from_host"`
+	UpstreamInsecureSkipVerify *bool              `json:"upstream_insecure_skip_verify"`
+	GeoIPEnabled               *bool              `json:"geoip_enabled"`
+	GeoIPMode                  *string            `json:"geoip_mode"`
+	GeoIPCountries             []string           `json:"geoip_countries"`
+	HTTP2Enabled               *bool              `json:"http2_enabled"`
+	HTTP3Enabled               *bool              `json:"http3_enabled"`
+	ForceHTTPS                 *bool              `json:"force_https"`
+	HSTSEnabled                *bool              `json:"hsts_enabled"`
+	HSTSMaxAge                 *int               `json:"hsts_max_age"`
+	WebSocketEnabled           *bool              `json:"websocket_enabled"`
+	CompressionEnabled         *bool              `json:"compression_enabled"`
+	RateLimitRPS               *int               `json:"rate_limit_rps"`
+	RateLimitBurst             *int               `json:"rate_limit_burst"`
+	MaxBodySizeMB              *int               `json:"max_body_size_mb"`
+	CacheEnabled               *bool              `json:"cache_enabled"`
+	CacheTTL                   *int               `json:"cache_ttl"`
+	CacheMaxObjectKB           *int               `json:"cache_max_object_kb"`
+	CacheForce                 *bool              `json:"cache_force"`
+	CacheAllowCookie           *bool              `json:"cache_allow_cookie"`
+	AuthEnabled                *bool              `json:"auth_enabled"`
+	WAFMode                    *string            `json:"waf_mode"`
+	CustomHeaders              map[string]string  `json:"custom_headers"`
+	CustomFilters              *[]db.CustomFilter `json:"custom_filters"`
 }
 
 func (h *TemplateHandler) Create(c *gin.Context) {
@@ -83,6 +84,12 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		BadRequest(c, err.Error())
 		return
+	}
+	if req.CustomFilters != nil {
+		if err := validateCustomFilters(*req.CustomFilters); err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
 	}
 	customHeaders, err := httpheaders.Sanitize(req.CustomHeaders)
 	if err != nil {
@@ -149,6 +156,7 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		AuthEnabled:                req.AuthEnabled,
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
 		CustomHeaders:              customHeaders,
+		CustomFilters:              filterList(req.CustomFilters),
 	}
 	if err := h.DB.Create(&t).Error; err != nil {
 		BadRequest(c, err.Error())
@@ -176,6 +184,12 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil {
 		BadRequest(c, err.Error())
 		return
+	}
+	if req.CustomFilters != nil {
+		if err := validateCustomFilters(*req.CustomFilters); err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
 	}
 	customHeaders, err := httpheaders.Sanitize(req.CustomHeaders)
 	if err != nil {
@@ -225,6 +239,7 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 	t.AuthEnabled = req.AuthEnabled
 	t.WAFMode = normalizeWAFMode(req.WAFMode)
 	t.CustomHeaders = customHeaders
+	t.CustomFilters = filterList(req.CustomFilters)
 
 	if err := h.DB.Save(&t).Error; err != nil {
 		InternalError(c, err.Error())
