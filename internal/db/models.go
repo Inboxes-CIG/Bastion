@@ -191,6 +191,26 @@ type IPListEntry struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+// ExternalBlocklist stores metadata for a remotely fetched IP/CIDR feed. The
+// addresses themselves live in a compact snapshot on disk and in memory so the
+// database and GUI stay small even for multi-million-entry feeds.
+type ExternalBlocklist struct {
+	ID              uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Slug            string     `gorm:"uniqueIndex;not null" json:"slug"`
+	Name            string     `gorm:"not null" json:"name"`
+	URL             string     `gorm:"not null" json:"url"`
+	LicenseNote     string     `json:"license_note"`
+	Warning         bool       `json:"warning"`
+	Enabled         bool       `json:"enabled"`
+	IntervalSeconds int        `json:"interval_seconds"`
+	LastSyncAt      *time.Time `json:"last_sync_at"`
+	LastSuccessAt   *time.Time `json:"last_success_at"`
+	EntryCount      int        `json:"entry_count"`
+	LastError       string     `json:"last_error"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
 // BanStrike counts how often the 404 auto-ban fired for an IP. It drives the
 // escalation tiers (short ban -> long ban -> permanent) and survives restarts.
 type BanStrike struct {
@@ -317,5 +337,5 @@ type RefreshToken struct {
 }
 
 func AutoMigrate(d *gorm.DB) error {
-	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &GeoIPRule{}, &IPListEntry{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{})
+	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{})
 }

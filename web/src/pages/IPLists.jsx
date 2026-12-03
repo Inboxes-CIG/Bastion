@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
-import { Card, Button, Input, Select, Field, Modal, Alert, Spinner } from '../components/UI.jsx'
+import { Card, Button, Input, Select, Field, Modal, Alert, Spinner, Toggle, Badge } from '../components/UI.jsx'
 import Icon from '../components/Icon.jsx'
 import { t } from '../i18n.js'
 
@@ -55,9 +55,13 @@ export default function IPLists() {
   const [err, setErr] = useState('')
   const [modal, setModal] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [external, setExternal] = useState(null)
+  const [extErr, setExtErr] = useState('')
+  const [extBusy, setExtBusy] = useState('')
 
   const load = () => api('/iplist').then(d => setEntries(d.data || [])).catch(e => setErr(e.message))
-  useEffect(() => { load() }, [])
+  const loadExternal = () => api('/external-blocklists').then(d => setExternal(d.data || [])).catch(e => setExtErr(e.message))
+  useEffect(() => { load(); loadExternal() }, [])
 
   const openAdd = (kind) => setModal({ kind, id: null, value: '', note: '', ttl: '0', err: '' })
   const openEdit = (e) => setModal({ kind: e.kind, id: e.id, value: e.value, note: e.note || '', ttl: 'keep', err: '' })
@@ -84,6 +88,23 @@ export default function IPLists() {
     try { await api('/iplist/' + id, { method: 'DELETE' }); load() } catch (e) { setErr(e.message) }
   }
 
+  const toggleExternal = async (row, enabled) => {
+    setExtErr(''); setExtBusy(row.id)
+    try {
+      const d = await api('/external-blocklists/' + row.id, { method: 'PUT', body: JSON.stringify({ enabled }) })
+      setExternal(list => (list || []).map(x => x.id === row.id ? d.data : x))
+      if (enabled) setTimeout(loadExternal, 2500)
+    } catch (e) { setExtErr(e.message) } finally { setExtBusy('') }
+  }
+
+  const refreshExternal = async (row) => {
+    setExtErr(''); setExtBusy(row.id)
+    try {
+      await api('/external-blocklists/' + row.id + '/refresh', { method: 'POST' })
+      setTimeout(loadExternal, 2500)
+    } catch (e) { setExtErr(e.message) } finally { setExtBusy('') }
+  }
+
   if (err) return <Alert variant="error">{err}</Alert>
   if (!entries) return <Spinner />
 
@@ -103,6 +124,43 @@ export default function IPLists() {
         <ListCard title={t('Allowlist (Whitelist)')} subtitle={t('Immer erlaubte IPs / CIDRs')} kind="allow" entries={allow} onAdd={openAdd} onEdit={openEdit} onDelete={del} />
         <ListCard title={t('Blocklist (Blacklist)')} subtitle={t('Immer gesperrte IPs / CIDRs')} kind="deny" entries={deny} onAdd={openAdd} onEdit={openEdit} onDelete={del} />
       </div>
+
+      <Card title={t('Externe Blocklisten')} subtitle={t('Remote IP-/CIDR-Feeds, standardmäßig deaktiviert.')}>
+        <Alert variant="info">
+          <b>!!</b> {t('bedeutet: Lizenz- bzw. Kommerz-Hinweis beachten. Die Erklärung steht direkt bei der Liste.')}
+          <div className="mt-1 text-xs text-slate-500">{t('Manuelle Allowlist-Einträge überschreiben externe Feeds. Feeds werden im Hintergrund geladen; bei einem Fehler bleibt der letzte gültige Stand aktiv.')}</div>
+        </Alert>
+        {extErr && <div className="text-sm text-red-600 mt-3">{extErr}</div>}
+        {!external ? <div className="py-4"><Spinner /></div> : external.length === 0 ? (
+          <div className="text-sm text-slate-400 py-4">{t('Keine externen Blocklisten vorhanden.')}</div>
+        ) : (
+          <div className="divide-y divide-slate-100 mt-3">
+            {external.map(x => (
+              <div key={x.id} className="py-3 flex flex-col lg:flex-row lg:items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-slate-800">{x.name}</span>
+                    {x.warning && <span className="text-amber-600 font-bold" title={x.license_note}>!!</span>}
+                    <Badge variant={x.enabled ? 'green' : 'slate'}>{x.enabled ? t('aktiv') : t('inaktiv')}</Badge>
+                  </div>
+                  <div className="text-xs text-slate-400 break-all">{x.url}</div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    {x.entry_count || 0} {t('Einträge')} · {t('Letzter Sync')}: {x.last_sync_at ? new Date(x.last_sync_at).toLocaleString() : t('Noch nie')}
+                  </div>
+                  {x.warning && x.license_note && <div className="text-xs text-amber-700 mt-1">!! {x.license_note}</div>}
+                  {x.last_error && <div className="text-xs text-red-600 mt-1">{t('Fehler')}: {x.last_error}</div>}
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <Toggle checked={!!x.enabled} onChange={v => toggleExternal(x, v)} label={x.enabled ? t('an') : t('aus')} />
+                  <Button variant="secondary" onClick={() => refreshExternal(x)} disabled={extBusy === x.id}>
+                    {extBusy === x.id ? '...' : t('Jetzt aktualisieren')}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
       {modal && (
         <Modal open onClose={() => setModal(null)}

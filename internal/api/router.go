@@ -14,6 +14,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
+	"github.com/inboxes-cig/bastion/internal/extblocklist"
 	"github.com/inboxes-cig/bastion/internal/geoip"
 	"github.com/inboxes-cig/bastion/internal/iplist"
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
@@ -30,6 +31,7 @@ type Deps struct {
 	Log                  *accesslog.Logger
 	AdminHosts           []string
 	IPList               *iplist.List
+	External             *extblocklist.Manager
 	Cache                *cache.Cache
 	Access               *siteaccess.Cache
 	CORSOrigins          []string
@@ -108,6 +110,7 @@ func NewRouter(d Deps) *gin.Engine {
 	adminSecH := &AdminSecurityHandler{DB: d.DB, Access: d.AdminAccess, GeoIP: d.GeoIP}
 	apiKeyH := &APIKeyHandler{DB: d.DB, Keys: d.APIKeys}
 	iplH := &IPListHandler{DB: d.DB, IPs: d.IPList}
+	extH := &ExternalBlocklistHandler{DB: d.DB, Manager: d.External}
 	cacheH := &CacheHandler{DB: d.DB, Cache: d.Cache}
 
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(200, gin.H{"status": "ok"}) })
@@ -161,6 +164,9 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.POST("/iplist", auth.RequireRole("superadmin"), iplH.Create)
 			protected.PUT("/iplist/:id", auth.RequireRole("superadmin"), iplH.Update)
 			protected.DELETE("/iplist/:id", auth.RequireRole("superadmin"), iplH.Delete)
+			protected.GET("/external-blocklists", auth.RequireRole("superadmin"), extH.List)
+			protected.PUT("/external-blocklists/:id", auth.RequireRole("superadmin"), extH.Update)
+			protected.POST("/external-blocklists/:id/refresh", auth.RequireRole("superadmin"), extH.Refresh)
 			protected.GET("/logs", statsH.Logs)
 			protected.GET("/logs/files", statsH.LogFiles)
 

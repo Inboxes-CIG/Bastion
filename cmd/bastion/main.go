@@ -18,6 +18,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/config"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/db"
+	"github.com/inboxes-cig/bastion/internal/extblocklist"
 	"github.com/inboxes-cig/bastion/internal/geoip"
 	"github.com/inboxes-cig/bastion/internal/iplist"
 	"github.com/inboxes-cig/bastion/internal/proxy"
@@ -87,6 +88,15 @@ func main() {
 	_ = ipL.Reload()
 	go ipL.Run(60 * time.Second)
 
+	if err := extblocklist.SeedPresets(database); err != nil {
+		log.Printf("external blocklists seed: %v", err)
+	}
+	extBL := extblocklist.New(database, "/var/lib/bastion/blocklists")
+	if err := extBL.Load(); err != nil {
+		log.Printf("external blocklists load: %v", err)
+	}
+	go extBL.Run(30 * time.Second)
+
 	adminAccess := adminaccess.New(database)
 	if err := adminAccess.Reload(); err != nil {
 		log.Printf("admin access policy: %v", err)
@@ -127,6 +137,7 @@ func main() {
 	}
 	ps.HTTP3Enabled = h3
 	ps.WAFScanBodyKB = cfg.Security.WAF.ScanBodyKB
+	ps.External = extBL
 	ps.Access = access
 	ps.Lockout = lockout
 	ps.AllowPrivateUpstream = cfg.Security.Upstream.AllowPrivate
@@ -269,6 +280,7 @@ func main() {
 		Log:                  accessLog,
 		AdminHosts:           adminHosts,
 		IPList:               ipL,
+		External:             extBL,
 		Cache:                respCache,
 		Access:               access,
 		CORSOrigins:          cfg.Server.CORSOrigins,

@@ -24,6 +24,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/db"
+	"github.com/inboxes-cig/bastion/internal/extblocklist"
 	"github.com/inboxes-cig/bastion/internal/geoip"
 	"github.com/inboxes-cig/bastion/internal/httpheaders"
 	"github.com/inboxes-cig/bastion/internal/iplist"
@@ -43,6 +44,7 @@ type Server struct {
 	CrowdSec             *crowdsec.Client
 	Log                  *accesslog.Logger
 	IPList               *iplist.List
+	External             *extblocklist.Manager
 	RateLimiter          *ratelimit.Limiter
 	Cache                *cache.Cache
 	HTTP3Enabled         bool
@@ -488,6 +490,17 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		allowed = s.IPList.IsAllowed(entry.ClientIP)
+	}
+
+	// External blocklists are checked after the manual allowlist so an
+	// operator can override a false positive without disabling the whole feed.
+	if !allowed && s.External != nil {
+		if slug, ok := s.External.Match(entry.ClientIP); ok {
+			entry.Blocked = true
+			entry.BlockReason = "external:" + slug
+			silentBlock(sw)
+			return
+		}
 	}
 
 	// CrowdSec ban check (before any upstream contact)
@@ -1186,6 +1199,11 @@ func (s *Server) checkTLSClient(hello *tls.ClientHelloInfo) error {
 			}
 		} else if s.IPList.IsAllowed(ip) {
 			allowed = true
+		}
+	}
+	if !blocked && !allowed && ip != "" && s.External != nil {
+		if slug, ok := s.External.Match(ip); ok {
+			blocked, reason = true, "external:"+slug
 		}
 	}
 	if !blocked && !allowed && ip != "" && s.CrowdSec != nil && s.CrowdSec.IsBanned(ip) {

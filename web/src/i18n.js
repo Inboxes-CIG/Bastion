@@ -360,6 +360,14 @@ const en = {
   'Immer erlaubte IPs / CIDRs': 'Always allowed IPs / CIDRs',
   'Blocklist (Blacklist)': 'Blocklist (blacklist)',
   'Immer gesperrte IPs / CIDRs': 'Always blocked IPs / CIDRs',
+  'Externe Blocklisten': 'External blocklists',
+  'Remote IP-/CIDR-Feeds, standardmäßig deaktiviert.': 'Remote IP/CIDR feeds, disabled by default.',
+  'bedeutet: Lizenz- bzw. Kommerz-Hinweis beachten. Die Erklärung steht direkt bei der Liste.': 'means: check the license/commercial-use note. The explanation is shown next to the list.',
+  'Manuelle Allowlist-Einträge überschreiben externe Feeds. Feeds werden im Hintergrund geladen; bei einem Fehler bleibt der letzte gültige Stand aktiv.': 'Manual allowlist entries override external feeds. Feeds load in the background; on error the last valid snapshot remains active.',
+  'Keine externen Blocklisten vorhanden.': 'No external blocklists available.',
+  'Jetzt aktualisieren': 'Refresh now',
+  'Letzter Sync': 'Last sync',
+  'Noch nie': 'Never',
 
   // Logs
   'Datei': 'File',
