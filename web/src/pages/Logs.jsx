@@ -48,7 +48,8 @@ function clientLabel(ua) {
     const m = ua.match(/([A-Za-z0-9_.-]*(?:bot|crawler|spider))[\/\s]/i)
     return m ? m[1].slice(0, 24) : 'Bot'
   }
-  return 'Other'
+  const short = ua.trim().replace(/\s+/g, ' ')
+  return short.length > 32 ? short.slice(0, 32) + '…' : short
 }
 
 const STATUS_OPTIONS = ['200', '201', '204', '206', '301', '302', '304', '308', '400', '401', '403', '404', '408', '413', '421', '429', '444', '500', '502', '503']
@@ -198,7 +199,7 @@ export default function Logs() {
                     </td>
                     <td className="px-3 py-2">
                       <div className="font-mono text-xs text-slate-600">{e.client_ip}</div>
-                      <div className="text-[11px] text-slate-400" title={e.user_agent || ''}>{clientLabel(e.user_agent) || '—'}</div>
+                      <div className="text-[11px] text-slate-400 truncate max-w-[220px]" title={e.user_agent || ''}>{clientLabel(e.user_agent) || '—'}</div>
                     </td>
                     <td className="px-3 py-2 text-xs text-slate-500">{e.method}</td>
                     <td className="px-3 py-2 text-slate-600 max-w-xs truncate" title={e.path}>{e.path}</td>
