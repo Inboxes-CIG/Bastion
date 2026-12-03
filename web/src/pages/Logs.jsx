@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, getUser } from '../api.js'
 import { Card, Button, Input, Select, Badge, Spinner, Alert, EmptyState } from '../components/UI.jsx'
 import Icon from '../components/Icon.jsx'
+import LiveConsole from '../components/LiveConsole.jsx'
 import { t } from '../i18n.js'
 
 function statusVariant(code) {
@@ -54,6 +55,23 @@ function clientLabel(ua) {
 
 const STATUS_OPTIONS = ['200', '201', '204', '206', '301', '302', '304', '308', '400', '401', '403', '404', '408', '413', '421', '429', '444', '500', '502', '503']
 
+function LogTabs({ tab, setTab, showConsole }) {
+  return (
+    <div className="flex flex-wrap gap-1 border-b border-slate-200">
+      <button type="button" onClick={() => setTab('table')}
+        className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === 'table' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+        {t('Tabelle')}
+      </button>
+      {showConsole && (
+        <button type="button" onClick={() => setTab('console')}
+          className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === 'console' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+          {t('Live-Konsole')}
+        </button>
+      )}
+    </div>
+  )
+}
+
 export default function Logs() {
   const [sites, setSites] = useState([])
   const [files, setFiles] = useState([])
@@ -68,6 +86,7 @@ export default function Logs() {
   const [q, setQ] = useState('')
   const [live, setLive] = useState(true)
   const [hideAdmin, setHideAdmin] = useState(true)
+  const [tab, setTab] = useState('table')
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(100)
   const timer = useRef(null)
@@ -99,17 +118,27 @@ export default function Logs() {
   useEffect(() => {
     load()
     if (timer.current) clearInterval(timer.current)
-    if (live && page === 0 && !file) timer.current = setInterval(load, 5000)
+    if (tab === 'table' && live && page === 0 && !file) timer.current = setInterval(load, 5000)
     return () => timer.current && clearInterval(timer.current)
-  }, [site, blocked, status, reason, q, live, file, hideAdmin, page, pageSize])
+  }, [site, blocked, status, reason, q, live, file, hideAdmin, page, pageSize, tab])
 
   const refreshFiles = () => api('/logs/files').then(d=>setFiles(d.data||[])).catch(()=>{})
   const fmtTime = (value) => new Date(value).toLocaleString(undefined, { hour12: false })
 
   const setFilter = (setter, value) => { setter(value); setPage(0) }
 
+  if (tab === 'console' && isSuper) {
+    return (
+      <div className="space-y-4 max-w-7xl">
+        <LogTabs tab={tab} setTab={setTab} showConsole={isSuper} />
+        <LiveConsole />
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-4 max-w-7xl">
+      <LogTabs tab={tab} setTab={setTab} showConsole={isSuper} />
       {err && <Alert variant="error">{err}</Alert>}
 
       <div className="flex flex-col xl:flex-row xl:items-end gap-3">

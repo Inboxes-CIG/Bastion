@@ -549,6 +549,19 @@ const en = {
   'Zertifikat ersetzen (Certificate PEM)': 'Replace certificate (certificate PEM)',
   'Zertifikat ersetzen (Private Key PEM)': 'Replace certificate (private key PEM)',
   'Bei Let\'s-Encrypt-Zertifikaten ist die Domain durch das Zertifikat vorgegeben.': 'For Let\'s Encrypt certificates the domain is defined by the certificate.',
+  'Tabelle': 'Table',
+  'Live-Konsole': 'Live console',
+  'Verbinde...': 'Connecting...',
+  'Getrennt': 'Disconnected',
+  'Pausiert': 'Paused',
+  'Pause': 'Pause',
+  'Fortsetzen': 'Resume',
+  'Folgen: an': 'Follow: on',
+  'Folgen: aus': 'Follow: off',
+  'Neu verbinden': 'Reconnect',
+  'Leeren': 'Clear',
+  'Zeilen': 'lines',
+  'Warte auf Logzeilen...': 'Waiting for log lines...',
 }
 
 const LANGS_KEY = 'bastion_lang'

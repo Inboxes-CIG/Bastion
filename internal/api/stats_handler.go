@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"math"
 	"sort"
 	"strconv"
@@ -251,4 +252,98 @@ func (h *StatsHandler) Logs(c *gin.Context) {
 	entries, total := h.Log.Query(q)
 	c.Header("X-Total-Count", strconv.Itoa(total))
 	OK(c, entries)
+}
+
+// LogsStream is a superadmin-only live tail of the access log. It emits
+// newline-delimited JSON objects: {"line":"..."} for log lines and
+// {"heartbeat":true} as keepalive.
+func (h *StatsHandler) LogsStream(c *gin.Context) {
+	if !isSuperadmin(c) {
+		Forbidden(c, "forbidden")
+		return
+	}
+	if h.Log == nil {
+		c.Status(204)
+		return
+	}
+
+	q := accesslog.Query{
+		Site:         c.Query("site"),
+		Search:       c.Query("q"),
+		Reason:       c.Query("reason"),
+		ExcludeAdmin: c.Query("hide_admin") == "true",
+		Limit:        200,
+	}
+	if b := c.Query("blocked"); b == "true" || b == "false" {
+		v := b == "true"
+		q.Blocked = &v
+	}
+	if s := c.Query("status"); s != "" {
+		if n, err := strconv.Atoi(s); err == nil {
+			q.Status = n
+		}
+	}
+
+	_, ch, cancel := h.Log.Subscribe()
+	defer cancel()
+
+	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
+	c.Status(200)
+	flush := func() {
+		if f, ok := c.Writer.(interface{ Flush() }); ok {
+			f.Flush()
+		}
+	}
+	writeEvent := func(v interface{}) bool {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return false
+		}
+		b = append(b, '\n')
+		if _, err := c.Writer.Write(b); err != nil {
+			return false
+		}
+		flush()
+		return true
+	}
+
+	var maxSeq uint64
+	recent, _ := h.Log.Query(q)
+	for i := len(recent) - 1; i >= 0; i-- {
+		if !writeEvent(map[string]string{"line": accesslog.FormatCombined(recent[i])}) {
+			return
+		}
+		if recent[i].Seq > maxSeq {
+			maxSeq = recent[i].Seq
+		}
+	}
+
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			if e.Seq != 0 && e.Seq <= maxSeq {
+				continue
+			}
+			if !accesslog.Matches(e, q) {
+				continue
+			}
+			maxSeq = e.Seq
+			if !writeEvent(map[string]string{"line": accesslog.FormatCombined(e)}) {
+				return
+			}
+		case <-ticker.C:
+			if !writeEvent(map[string]bool{"heartbeat": true}) {
+				return
+			}
+		case <-c.Request.Context().Done():
+			return
+		}
+	}
 }

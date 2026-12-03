@@ -16,6 +16,7 @@ import (
 
 type Entry struct {
 	Time        time.Time `json:"time"`
+	Seq         uint64    `json:"-"`
 	ClientIP    string    `json:"client_ip"`
 	Host        string    `json:"host"`
 	Domain      string    `json:"domain"`
@@ -106,6 +107,10 @@ type Logger struct {
 
 	combined  *os.File
 	combinedW *bufio.Writer
+
+	seq     uint64
+	nextSub uint64
+	subs    map[uint64]chan Entry
 }
 
 func New(capacity int) *Logger {
@@ -150,6 +155,7 @@ func newLogger(dir string, capacity int) *Logger {
 		sites:            map[string]*SiteStat{},
 		blockedCountries: map[string]int64{},
 		dir:              dir,
+		subs:             map[uint64]chan Entry{},
 	}
 }
 
@@ -158,6 +164,8 @@ func (l *Logger) Record(e Entry) {
 		e.Time = time.Now()
 	}
 	l.mu.Lock()
+	l.seq++
+	e.Seq = l.seq
 	l.entries[l.head] = e
 	l.head = (l.head + 1) % l.cap
 	if l.count < l.cap {
@@ -187,6 +195,12 @@ func (l *Logger) Record(e Entry) {
 			}
 		}
 	}
+	for _, ch := range l.subs {
+		select {
+		case ch <- e:
+		default:
+		}
+	}
 	l.mu.Unlock()
 
 	if l.writeCh != nil {
@@ -195,6 +209,36 @@ func (l *Logger) Record(e Entry) {
 		default:
 		}
 	}
+}
+
+// Subscribe returns a buffered stream of future entries. The returned cancel
+// function is safe to call multiple times.
+func (l *Logger) Subscribe() (uint64, <-chan Entry, func()) {
+	ch := make(chan Entry, 512)
+	l.mu.Lock()
+	l.nextSub++
+	id := l.nextSub
+	if l.subs == nil {
+		l.subs = map[uint64]chan Entry{}
+	}
+	l.subs[id] = ch
+	l.mu.Unlock()
+
+	cancel := func() {
+		l.mu.Lock()
+		if c, ok := l.subs[id]; ok {
+			delete(l.subs, id)
+			close(c)
+		}
+		l.mu.Unlock()
+	}
+	return id, ch, cancel
+}
+
+// Matches exposes the same filter used by the paged log query for the live
+// stream handler.
+func Matches(e Entry, q Query) bool {
+	return match(e, q)
 }
 
 func (l *Logger) Close() {
@@ -249,7 +293,8 @@ func (l *Logger) writerLoop() {
 	}
 }
 
-func (l *Logger) writeCombined(e Entry) {
+// FormatCombined renders one entry exactly like the access.log combined line.
+func FormatCombined(e Entry) string {
 	proto := e.Proto
 	if proto == "" {
 		proto = "HTTP/1.1"
@@ -266,8 +311,12 @@ func (l *Logger) writeCombined(e Entry) {
 	if path == "" {
 		path = "/"
 	}
-	fmt.Fprintf(l.combinedW, "%s - - [%s] \"%s %s %s\" %d %d \"%s\" \"%s\"\n",
+	return fmt.Sprintf("%s - - [%s] \"%s %s %s\" %d %d \"%s\" \"%s\"",
 		e.ClientIP, e.Time.Format("02/Jan/2006:15:04:05 -0700"), e.Method, path, proto, e.Status, e.Bytes, ref, ua)
+}
+
+func (l *Logger) writeCombined(e Entry) {
+	fmt.Fprintln(l.combinedW, FormatCombined(e))
 }
 
 func (l *Logger) writeBatch(batch []Entry) {

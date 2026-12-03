@@ -168,6 +168,7 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.PUT("/external-blocklists/:id", auth.RequireRole("superadmin"), extH.Update)
 			protected.POST("/external-blocklists/:id/refresh", auth.RequireRole("superadmin"), extH.Refresh)
 			protected.GET("/logs", statsH.Logs)
+			protected.GET("/logs/stream", statsH.LogsStream)
 			protected.GET("/logs/files", statsH.LogFiles)
 
 			protected.GET("/roles", roleH.List)
