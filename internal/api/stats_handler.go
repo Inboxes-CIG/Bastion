@@ -254,9 +254,15 @@ func (h *StatsHandler) Logs(c *gin.Context) {
 	OK(c, entries)
 }
 
+type logStreamEvent struct {
+	Line   string `json:"line"`
+	Status int    `json:"status"`
+}
+
 // LogsStream is a superadmin-only live tail of the access log. It emits
-// newline-delimited JSON objects: {"line":"..."} for log lines and
-// {"heartbeat":true} as keepalive.
+// newline-delimited JSON objects: {"line":"...","status":200} for log lines
+// and {"heartbeat":true} as keepalive. The status is sent separately so the
+// client does not have to parse it out of the combined-log line.
 func (h *StatsHandler) LogsStream(c *gin.Context) {
 	if !isSuperadmin(c) {
 		Forbidden(c, "forbidden")
@@ -312,7 +318,7 @@ func (h *StatsHandler) LogsStream(c *gin.Context) {
 	var maxSeq uint64
 	recent, _ := h.Log.Query(q)
 	for i := len(recent) - 1; i >= 0; i-- {
-		if !writeEvent(map[string]string{"line": accesslog.FormatCombined(recent[i])}) {
+		if !writeEvent(logStreamEvent{Line: accesslog.FormatCombined(recent[i]), Status: recent[i].Status}) {
 			return
 		}
 		if recent[i].Seq > maxSeq {
@@ -335,7 +341,7 @@ func (h *StatsHandler) LogsStream(c *gin.Context) {
 				continue
 			}
 			maxSeq = e.Seq
-			if !writeEvent(map[string]string{"line": accesslog.FormatCombined(e)}) {
+			if !writeEvent(logStreamEvent{Line: accesslog.FormatCombined(e), Status: e.Status}) {
 				return
 			}
 		case <-ticker.C:

@@ -5,9 +5,11 @@ import { t } from '../i18n.js'
 
 const MAX_LINES = 5000
 
-function lineClass(line) {
-  if (/\s5\d\d\s/.test(line)) return 'text-rose-400'
-  if (/\s4\d\d\s/.test(line)) return 'text-amber-300'
+function lineClass(status) {
+  if (status === 444) return 'text-violet-400'
+  if (status >= 500) return 'text-rose-400'
+  if (status >= 400) return 'text-amber-300'
+  if (status >= 200 && status < 300) return 'text-emerald-400'
   return 'text-slate-300'
 }
 
@@ -53,9 +55,10 @@ export default function LiveConsole() {
             try { msg = JSON.parse(raw) } catch { continue }
             if (msg.heartbeat) continue
             if (!msg.line || pausedRef.current) continue
+            const code = Number(msg.status)
             setLines(prev => {
               const next = prev.length >= MAX_LINES ? prev.slice(prev.length - MAX_LINES + 1) : prev.slice()
-              next.push(msg.line)
+              next.push({ line: msg.line, status: Number.isFinite(code) ? code : 0 })
               return next
             })
           }
@@ -95,6 +98,13 @@ export default function LiveConsole() {
             {paused ? t('Pausiert') : status === 'connected' ? t('Verbunden') : status === 'connecting' ? t('Verbinde...') : t('Getrennt')}
           </span>
           <span className="text-xs text-slate-400">{lines.length} {t('Zeilen')}</span>
+          <span className="hidden md:flex items-center gap-2 text-[11px] font-medium">
+            <span className="text-emerald-400">2xx</span>
+            <span className="text-slate-400">3xx</span>
+            <span className="text-amber-300">4xx</span>
+            <span className="text-rose-400">5xx</span>
+            <span className="text-violet-400">444</span>
+          </span>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => setPaused(p => !p)}>{paused ? t('Fortsetzen') : t('Pause')}</Button>
@@ -107,8 +117,8 @@ export default function LiveConsole() {
         {lines.length === 0 ? (
           <div className="text-slate-500">{t('Warte auf Logzeilen...')}</div>
         ) : (
-          lines.map((line, i) => (
-            <div key={i} className={`whitespace-pre-wrap break-all ${lineClass(line)}`}>{line}</div>
+          lines.map((entry, i) => (
+            <div key={i} className={`whitespace-pre-wrap break-all ${lineClass(entry.status)}`}>{entry.line}</div>
           ))
         )}
       </div>
