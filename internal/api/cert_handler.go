@@ -64,6 +64,8 @@ type certUpdateRequest struct {
 	Domain    *string `json:"domain"`
 	TenantID  *string `json:"tenant_id"`
 	AutoRenew *bool   `json:"auto_renew"`
+	CertPEM   *string `json:"cert_pem"`
+	KeyPEM    *string `json:"key_pem"`
 }
 
 func (h *CertHandler) Update(c *gin.Context) {
@@ -121,9 +123,43 @@ func (h *CertHandler) Update(c *gin.Context) {
 	if req.AutoRenew != nil {
 		cert.AutoRenew = *req.AutoRenew
 	}
+	replace := false
+	if req.CertPEM != nil || req.KeyPEM != nil {
+		if req.CertPEM == nil || req.KeyPEM == nil {
+			BadRequest(c, "cert_pem and key_pem must be provided together")
+			return
+		}
+		if strings.TrimSpace(*req.CertPEM) == "" || strings.TrimSpace(*req.KeyPEM) == "" {
+			BadRequest(c, "cert_pem and key_pem must not be empty")
+			return
+		}
+		if cert.Source != "manual" {
+			BadRequest(c, "only manual certificates can be replaced")
+			return
+		}
+		replace = true
+	}
+	if replace {
+		if err := h.Certs.ReplaceManual(&cert, *req.CertPEM, *req.KeyPEM); err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		if oldDomain != "" && !strings.EqualFold(oldDomain, cert.Domain) {
+			h.Certs.ForgetDomain(oldDomain)
+		}
+		audit.SetDetail(c, "Zertifikat \""+cert.Domain+"\" ersetzt")
+		OK(c, cert)
+		return
+	}
 	if err := h.DB.Save(&cert).Error; err != nil {
 		InternalError(c, err.Error())
 		return
+	}
+	if cert.Source == "manual" && cert.CertPath != "" {
+		if err := h.Certs.UpdateMeta(&cert); err != nil {
+			InternalError(c, err.Error())
+			return
+		}
 	}
 	if oldDomain != "" && !strings.EqualFold(oldDomain, cert.Domain) {
 		h.Certs.ForgetDomain(oldDomain)

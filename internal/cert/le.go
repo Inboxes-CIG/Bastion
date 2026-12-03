@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/caddyserver/certmagic"
@@ -27,7 +28,7 @@ func (m *Manager) InitLetsEncrypt() {
 	certmagic.DefaultACME.Agreed = true
 
 	cfg := certmagic.NewDefault()
-	cfg.Storage = &certmagic.FileStorage{Path: "/var/lib/bastion/certs/acme"}
+	cfg.Storage = &certmagic.FileStorage{Path: filepath.Join(m.dir, "acme")}
 
 	issuer := certmagic.NewACMEIssuer(cfg, certmagic.DefaultACME)
 	issuer.Agreed = true

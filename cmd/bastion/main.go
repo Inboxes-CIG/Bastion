@@ -58,7 +58,10 @@ func main() {
 		log.Printf("===================================")
 	}
 
-	cm := cert.NewManager(database)
+	cm := cert.NewManager(database, cfg.Certs.StorageDir)
+	if err := cm.MigrateManual(); err != nil {
+		log.Printf("cert migration: %v", err)
+	}
 
 	g := geoip.NewLookup(cfg.GeoIP.DBPath)
 	if err := g.Load(); err != nil {

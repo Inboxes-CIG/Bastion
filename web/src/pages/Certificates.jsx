@@ -11,7 +11,7 @@ export default function Certificates() {
   const [openUpload, setOpenUpload] = useState(false)
   const [form, setForm] = useState({ domain:'', cert_pem:'', key_pem:'', tenant_id:'' })
   const [editing, setEditing] = useState(null)
-  const [editForm, setEditForm] = useState({ domain:'', tenant_id:'', auto_renew:false })
+  const [editForm, setEditForm] = useState({ domain:'', tenant_id:'', auto_renew:false, cert_pem:'', key_pem:'' })
   const [msg, setMsg] = useState('')
 
   const cu = getUser()
@@ -29,18 +29,24 @@ export default function Certificates() {
   const openEdit = (c) => {
     setMsg('')
     setEditing(c)
-    setEditForm({ domain: c.domain, tenant_id: c.tenant_id, auto_renew: !!c.auto_renew })
+    setEditForm({ domain: c.domain, tenant_id: c.tenant_id, auto_renew: !!c.auto_renew, cert_pem: '', key_pem: '' })
   }
   const saveEdit = async () => {
     try {
-      await api('/certificates/'+editing.id, {
-        method: 'PUT',
-        body: JSON.stringify({
-          domain: editForm.domain,
-          tenant_id: isSuper ? editForm.tenant_id : myTenantId,
-          auto_renew: editForm.auto_renew,
-        }),
-      })
+      if (!!editForm.cert_pem !== !!editForm.key_pem) {
+        setMsg(t('Zertifikat und Schlüssel müssen gemeinsam angegeben werden.'))
+        return
+      }
+      const body = {
+        domain: editForm.domain,
+        tenant_id: isSuper ? editForm.tenant_id : myTenantId,
+        auto_renew: editForm.auto_renew,
+      }
+      if (editForm.cert_pem && editForm.key_pem) {
+        body.cert_pem = editForm.cert_pem
+        body.key_pem = editForm.key_pem
+      }
+      await api('/certificates/'+editing.id, { method: 'PUT', body: JSON.stringify(body) })
       setEditing(null)
       load()
     } catch (e) { setMsg(e.message) }
@@ -109,7 +115,17 @@ export default function Certificates() {
             )}
           </Field>
           <Toggle checked={!!editForm.auto_renew} onChange={v=>setEditForm({...editForm,auto_renew:v})} label={t('Auto-Renew')} />
-          <div className="text-xs text-slate-400">{t('Zertifikat und Schlüssel können nicht hier ersetzt werden; dafür neu hochladen.')}</div>
+          {editing?.source === 'manual' && (
+            <>
+              <div className="text-xs text-slate-500">{t('Leer lassen = unverändert. Beide Felder ausfüllen, um Zertifikat und Schlüssel zu ersetzen.')}</div>
+              <Field label={t('Zertifikat ersetzen (Certificate PEM)')}>
+                <Textarea value={editForm.cert_pem} onChange={e=>setEditForm({...editForm,cert_pem:e.target.value})} rows={4} placeholder="-----BEGIN CERTIFICATE-----" />
+              </Field>
+              <Field label={t('Zertifikat ersetzen (Private Key PEM)')}>
+                <Textarea value={editForm.key_pem} onChange={e=>setEditForm({...editForm,key_pem:e.target.value})} rows={4} placeholder="-----BEGIN PRIVATE KEY-----" />
+              </Field>
+            </>
+          )}
         </div>
       </Modal>
     </div>

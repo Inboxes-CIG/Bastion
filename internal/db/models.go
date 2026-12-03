@@ -187,6 +187,8 @@ type Certificate struct {
 	Domain    string     `gorm:"not null" json:"domain"`
 	CertPEM   string     `gorm:"type:text" json:"-"`
 	KeyPEM    string     `gorm:"type:text" json:"-"`
+	CertPath  string     `gorm:"type:text" json:"-"`
+	KeyPath   string     `gorm:"type:text" json:"-"`
 	Issuer    string     `json:"issuer"`
 	NotBefore *time.Time `json:"not_before"`
 	NotAfter  *time.Time `json:"not_after"`

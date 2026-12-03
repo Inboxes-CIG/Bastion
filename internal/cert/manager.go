@@ -23,6 +23,7 @@ import (
 
 type Manager struct {
 	DB       *gorm.DB
+	dir      string
 	mu       sync.RWMutex
 	cache    map[string]*tls.Certificate
 	Default  *tls.Certificate
@@ -30,8 +31,11 @@ type Manager struct {
 	leIssuer *certmagic.ACMEIssuer
 }
 
-func NewManager(d *gorm.DB) *Manager {
-	return &Manager{DB: d, cache: map[string]*tls.Certificate{}}
+func NewManager(d *gorm.DB, storageDir string) *Manager {
+	if strings.TrimSpace(storageDir) == "" {
+		storageDir = "/var/lib/bastion/certs"
+	}
+	return &Manager{DB: d, dir: storageDir, cache: map[string]*tls.Certificate{}}
 }
 
 func (m *Manager) LoadAll() error {
@@ -42,7 +46,11 @@ func (m *Manager) LoadAll() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range certs {
-		c, err := tls.X509KeyPair([]byte(certs[i].CertPEM), []byte(certs[i].KeyPEM))
+		certPEM, keyPEM, err := m.readCertPEM(&certs[i])
+		if err != nil {
+			continue
+		}
+		c, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
 		if err != nil {
 			continue
 		}
@@ -88,28 +96,26 @@ func (m *Manager) AddManual(domain, certPEM, keyPEM string, tenantID string) err
 	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
 		return fmt.Errorf("invalid cert/key: %w", err)
 	}
-	block, _ := pem.Decode([]byte(certPEM))
-	var notBefore, notAfter *time.Time
-	var issuer string
-	var leaf *x509.Certificate
-	if block != nil {
-		if c, err := x509.ParseCertificate(block.Bytes); err == nil {
-			leaf = c
-			nb := c.NotBefore
-			na := c.NotAfter
-			notBefore = &nb
-			notAfter = &na
-			issuer = c.Issuer.CommonName
-		}
+	issuer, notBefore, notAfter, leaf := parseCertMeta(certPEM)
+	if issuer == "" {
+		return fmt.Errorf("could not parse certificate")
 	}
+	id := uuid.New()
+	createdAt := time.Now()
+	if err := m.writeCertFiles(id, domain, tenantID, certPEM, keyPEM, issuer, notBefore, notAfter, createdAt); err != nil {
+		return err
+	}
+	certPath, keyPath := m.certPaths(id)
 	cert := db.Certificate{
+		ID:        id,
 		Domain:    domain,
-		CertPEM:   certPEM,
-		KeyPEM:    keyPEM,
 		Issuer:    issuer,
 		NotBefore: notBefore,
 		NotAfter:  notAfter,
 		Source:    "manual",
+		CertPath:  certPath,
+		KeyPath:   keyPath,
+		CreatedAt: createdAt,
 	}
 	if tenantID != "" {
 		if tid, err := uuid.Parse(tenantID); err == nil {
@@ -117,6 +123,7 @@ func (m *Manager) AddManual(domain, certPEM, keyPEM string, tenantID string) err
 		}
 	}
 	if err := m.DB.Create(&cert).Error; err != nil {
+		m.removeCertFiles(&db.Certificate{ID: id})
 		return err
 	}
 	c, _ := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
@@ -163,7 +170,8 @@ func (m *Manager) DeleteByID(id uuid.UUID) error {
 	if err := m.DB.First(&cert, "id = ?", id).Error; err != nil {
 		return err
 	}
-	names := m.SANsFromPEM(cert.CertPEM)
+	certPEM, _, _ := m.readCertPEM(&cert)
+	names := m.SANsFromPEM(certPEM)
 	if len(names) == 0 {
 		names = []string{cert.Domain}
 	}
@@ -176,7 +184,11 @@ func (m *Manager) DeleteByID(id uuid.UUID) error {
 	m.mu.Unlock()
 
 	m.DB.Model(&db.Site{}).Where("cert_id = ?", cert.ID).Update("cert_id", nil)
-	return m.DB.Delete(&db.Certificate{}, "id = ?", id).Error
+	if err := m.DB.Delete(&db.Certificate{}, "id = ?", id).Error; err != nil {
+		return err
+	}
+	m.removeCertFiles(&cert)
+	return nil
 }
 
 func (m *Manager) GenerateSelfSigned(hosts []string) (*tls.Certificate, error) {
@@ -241,8 +253,9 @@ func (m *Manager) GenerateSelfSigned(hosts []string) (*tls.Certificate, error) {
 func (m *Manager) BootstrapAdmin(hosts []string) error {
 	var existing db.Certificate
 	if err := m.DB.Where("domain = ? AND issuer = ?", hosts[0], "self-signed").First(&existing).Error; err == nil {
-		c, err := tls.X509KeyPair([]byte(existing.CertPEM), []byte(existing.KeyPEM))
-		if err == nil {
+		certPEM, keyPEM, readErr := m.readCertPEM(&existing)
+		c, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
+		if readErr == nil && err == nil {
 			m.mu.Lock()
 			for _, h := range hosts {
 				key := strings.ToLower(h)

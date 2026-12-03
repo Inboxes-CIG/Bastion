@@ -543,7 +543,10 @@ const en = {
   'Zertifikat bearbeiten': 'Edit certificate',
   'Zertifikat löschen': 'Delete certificate',
   'Auto-Renew': 'Auto-renew',
-  'Zertifikat und Schlüssel können nicht hier ersetzt werden; dafür neu hochladen.': 'Certificate and key cannot be replaced here; upload a new certificate instead.',
+  'Zertifikat und Schlüssel müssen gemeinsam angegeben werden.': 'Certificate and key must be provided together.',
+  'Leer lassen = unverändert. Beide Felder ausfüllen, um Zertifikat und Schlüssel zu ersetzen.': 'Leave empty = unchanged. Fill in both fields to replace the certificate and key.',
+  'Zertifikat ersetzen (Certificate PEM)': 'Replace certificate (certificate PEM)',
+  'Zertifikat ersetzen (Private Key PEM)': 'Replace certificate (private key PEM)',
   'Bei Let\'s-Encrypt-Zertifikaten ist die Domain durch das Zertifikat vorgegeben.': 'For Let\'s Encrypt certificates the domain is defined by the certificate.',
 }
 
