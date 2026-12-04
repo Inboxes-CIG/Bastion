@@ -10,6 +10,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/auth"
 	"github.com/inboxes-cig/bastion/internal/db"
 	"github.com/inboxes-cig/bastion/internal/httpheaders"
+	"github.com/inboxes-cig/bastion/internal/traffic"
 	"gorm.io/gorm"
 )
 
@@ -62,6 +63,12 @@ type siteRequest struct {
 	CacheAllowCookie   *bool              `json:"cache_allow_cookie"`
 	AuthEnabled        *bool              `json:"auth_enabled"`
 	WAFMode            *string            `json:"waf_mode"`
+	MethodsMode        string             `json:"methods_mode"`
+	AllowedMethods     []string           `json:"allowed_methods"`
+	Redirects          *[]db.RedirectRule `json:"redirects"`
+	MaintenanceEnabled *bool              `json:"maintenance_enabled"`
+	MaintenancePage    *string            `json:"maintenance_page"`
+	MaintenanceRetry   *int               `json:"maintenance_retry_after"`
 	CustomHeaders      map[string]string  `json:"custom_headers"`
 	CustomFilters      *[]db.CustomFilter `json:"custom_filters"`
 }
@@ -82,6 +89,38 @@ func (h *SiteHandler) Create(c *gin.Context) {
 	if err != nil {
 		BadRequest(c, err.Error())
 		return
+	}
+	methodsMode, allowedMethods, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, true)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	var redirects []db.RedirectRule
+	if req.Redirects != nil {
+		redirects, err = traffic.ValidateRedirects(*req.Redirects)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+	}
+	maintenancePage := ""
+	if req.MaintenancePage != nil {
+		maintenancePage = *req.MaintenancePage
+	}
+	maintenanceRetry := 3600
+	if req.MaintenanceRetry != nil {
+		maintenanceRetry = *req.MaintenanceRetry
+	}
+	if maintenanceRetry == 0 {
+		maintenanceRetry = 3600
+	}
+	if err := traffic.ValidateMaintenance(maintenancePage, maintenanceRetry); err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	maintenanceEnabled := false
+	if req.MaintenanceEnabled != nil {
+		maintenanceEnabled = *req.MaintenanceEnabled
 	}
 	cl := auth.ClaimsFromContext(c)
 	if cl == nil {
@@ -133,6 +172,12 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		CacheAllowCookie:           req.CacheAllowCookie,
 		AuthEnabled:                req.AuthEnabled,
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
+		MethodsMode:                methodsMode,
+		AllowedMethods:             db.StringArray(allowedMethods),
+		Redirects:                  redirects,
+		MaintenanceEnabled:         maintenanceEnabled,
+		MaintenancePage:            maintenancePage,
+		MaintenanceRetryAfter:      maintenanceRetry,
 		CustomHeaders:              customHeaders,
 		CustomFilters:              filterList(req.CustomFilters),
 		Enabled:                    true,
@@ -285,6 +330,41 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	site.CacheAllowCookie = req.CacheAllowCookie
 	site.AuthEnabled = req.AuthEnabled
 	site.WAFMode = normalizeWAFMode(req.WAFMode)
+	if req.MethodsMode != "" || req.AllowedMethods != nil {
+		mode, list, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, true)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		site.MethodsMode = mode
+		site.AllowedMethods = db.StringArray(list)
+	}
+	if req.Redirects != nil {
+		rules, err := traffic.ValidateRedirects(*req.Redirects)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		site.Redirects = rules
+	}
+	if req.MaintenanceEnabled != nil {
+		site.MaintenanceEnabled = *req.MaintenanceEnabled
+	}
+	if req.MaintenancePage != nil {
+		site.MaintenancePage = *req.MaintenancePage
+	}
+	if req.MaintenanceRetry != nil {
+		site.MaintenanceRetryAfter = *req.MaintenanceRetry
+	}
+	if req.MaintenancePage != nil || req.MaintenanceRetry != nil {
+		if site.MaintenanceRetryAfter == 0 {
+			site.MaintenanceRetryAfter = 3600
+		}
+		if err := traffic.ValidateMaintenance(site.MaintenancePage, site.MaintenanceRetryAfter); err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+	}
 	site.CustomHeaders = customHeaders
 	site.CustomFilters = filterList(req.CustomFilters)
 

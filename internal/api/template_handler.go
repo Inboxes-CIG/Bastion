@@ -10,6 +10,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/auth"
 	"github.com/inboxes-cig/bastion/internal/db"
 	"github.com/inboxes-cig/bastion/internal/httpheaders"
+	"github.com/inboxes-cig/bastion/internal/traffic"
 	"gorm.io/gorm"
 )
 
@@ -75,6 +76,8 @@ type templateRequest struct {
 	CacheAllowCookie           *bool              `json:"cache_allow_cookie"`
 	AuthEnabled                *bool              `json:"auth_enabled"`
 	WAFMode                    *string            `json:"waf_mode"`
+	MethodsMode                string             `json:"methods_mode"`
+	AllowedMethods             []string           `json:"allowed_methods"`
 	CustomHeaders              map[string]string  `json:"custom_headers"`
 	CustomFilters              *[]db.CustomFilter `json:"custom_filters"`
 }
@@ -92,6 +95,11 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		}
 	}
 	customHeaders, err := httpheaders.Sanitize(req.CustomHeaders)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	methodsMode, allowedMethods, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, false)
 	if err != nil {
 		BadRequest(c, err.Error())
 		return
@@ -155,6 +163,8 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		CacheAllowCookie:           req.CacheAllowCookie,
 		AuthEnabled:                req.AuthEnabled,
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
+		MethodsMode:                methodsMode,
+		AllowedMethods:             db.StringArray(allowedMethods),
 		CustomHeaders:              customHeaders,
 		CustomFilters:              filterList(req.CustomFilters),
 	}
@@ -238,6 +248,15 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 	t.CacheAllowCookie = req.CacheAllowCookie
 	t.AuthEnabled = req.AuthEnabled
 	t.WAFMode = normalizeWAFMode(req.WAFMode)
+	if req.MethodsMode != "" || req.AllowedMethods != nil {
+		mode, list, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, false)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		t.MethodsMode = mode
+		t.AllowedMethods = db.StringArray(list)
+	}
 	t.CustomHeaders = customHeaders
 	t.CustomFilters = filterList(req.CustomFilters)
 

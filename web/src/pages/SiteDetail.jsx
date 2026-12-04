@@ -4,7 +4,19 @@ import { api, getUser } from '../api.js'
 import { Button, Input, Select, Field, Card, Toggle, Spinner, Alert, Badge, MultiSelect, Modal, Textarea } from '../components/UI.jsx'
 import Icon from '../components/Icon.jsx'
 import FilterEditor from '../components/FilterEditor.jsx'
+import MethodsEditor from '../components/MethodsEditor.jsx'
+import RedirectEditor from '../components/RedirectEditor.jsx'
 import { t } from '../i18n.js'
+
+const DEFAULT_MAINTENANCE_PAGE = `<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<title>Wartungsarbeiten</title>
+<body style="font-family:system-ui,sans-serif;background:#f8fafc;color:#1e293b;padding:3rem;text-align:center">
+<h1 style="font-size:1.4rem">Wartungsarbeiten</h1>
+<p style="color:#64748b">{{site}} ist vorübergehend nicht erreichbar. Bitte versuche es in {{retry_after}} Sekunden erneut.</p>
+</body>
+</html>`
 
 function emptyForm() {
   return {
@@ -15,6 +27,8 @@ function emptyForm() {
     rate_limit_rps: null, rate_limit_burst: null, max_body_size_mb: null,
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
     cache_force: null, cache_allow_cookie: null, auth_enabled: null, waf_mode: null,
+    methods_mode: 'inherit', allowed_methods: [], redirects: [],
+    maintenance_enabled: false, maintenance_page: '', maintenance_retry_after: 3600,
     custom_filters: null, custom_headers: null,
   }
 }
@@ -28,6 +42,7 @@ function emptyLocation() {
     rate_limit_rps: null, rate_limit_burst: null,
     geoip_enabled: null, geoip_mode: null, geoip_countries: null,
     http3_enabled: null,
+    methods_mode: 'inherit', allowed_methods: [], redirects: null,
   }
 }
 
@@ -37,6 +52,8 @@ const TABS = [
   { id: 'locations', label: t('Locations') },
   { id: 'tls', label: t('TLS & Zertifikat') },
   { id: 'http', label: t('HTTP') },
+  { id: 'redirects', label: t('Weiterleitungen') },
+  { id: 'maintenance', label: t('Wartung') },
   { id: 'geoip', label: t('GeoIP') },
   { id: 'cache', label: t('Cache') },
   { id: 'access', label: t('Zugriff') },
@@ -153,6 +170,8 @@ export default function SiteDetail() {
       max_body_size_mb: s.max_body_size_mb,
       cache_enabled: s.cache_enabled, cache_ttl: s.cache_ttl, cache_max_object_kb: s.cache_max_object_kb,
       cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled, waf_mode: s.waf_mode,
+      methods_mode: s.methods_mode || 'inherit', allowed_methods: s.allowed_methods || [], redirects: s.redirects || [],
+      maintenance_enabled: !!s.maintenance_enabled, maintenance_page: s.maintenance_page || '', maintenance_retry_after: s.maintenance_retry_after || 3600,
       custom_filters: s.custom_filters ?? null, custom_headers: s.custom_headers ?? null,
     })
     setCustomHeadersText(JSON.stringify(s.custom_headers || {}, null, 2))
@@ -270,6 +289,9 @@ export default function SiteDetail() {
         geoip_mode: locForm.geoip_mode || null,
         geoip_countries: locForm.geoip_countries,
         http3_enabled: locForm.http3_enabled,
+        methods_mode: locForm.methods_mode || 'inherit',
+        allowed_methods: locForm.allowed_methods || [],
+        redirects: locForm.redirects,
       }
       if (locForm.id) await api('/sites/'+id+'/locations/'+locForm.id, { method:'PUT', body: JSON.stringify(payload) })
       else await api('/sites/'+id+'/locations', { method:'POST', body: JSON.stringify(payload) })
@@ -520,6 +542,43 @@ export default function SiteDetail() {
               <Tri label="HTTP/3 (QUIC)" value={form.http3_enabled} onChange={v=>setForm({...form,http3_enabled:v})} templateValue={tmpl?.http3_enabled} />
               <Tri label="WebSocket" value={form.websocket_enabled} onChange={v=>setForm({...form,websocket_enabled:v})} templateValue={tmpl?.websocket_enabled} />
               <Tri label="Compression" value={form.compression_enabled} onChange={v=>setForm({...form,compression_enabled:v})} templateValue={tmpl?.compression_enabled} />
+              <div className="pt-3">
+                <MethodsEditor
+                  mode={form.methods_mode}
+                  methods={form.allowed_methods}
+                  inherited={{ mode: tmpl?.methods_mode || 'all', methods: tmpl?.allowed_methods || [] }}
+                  onChange={({ mode, methods }) => setForm({ ...form, methods_mode: mode, allowed_methods: methods })}
+                />
+              </div>
+            </div>
+          )}
+
+          {tab === 'redirects' && (
+            <RedirectEditor
+              rules={form.redirects || []}
+              onChange={v => setForm({ ...form, redirects: v || [] })}
+            />
+          )}
+
+          {tab === 'maintenance' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium text-slate-700">{t('Wartungsmodus')}</div>
+                  <div className="text-xs text-slate-500">{t('Globale Allowlist und Site-IP-Allowlist bleiben erreichbar.')}</div>
+                </div>
+                <Toggle checked={!!form.maintenance_enabled} onChange={v => setForm({ ...form, maintenance_enabled: v })} label={form.maintenance_enabled ? t('an') : t('aus')} />
+              </div>
+              <Field label={t('Retry-After (Sekunden)')} hint={t('1 bis 86400. Wird als HTTP-Header gesendet.')}>
+                <Input type="number" min="1" max="86400" value={form.maintenance_retry_after || 3600}
+                  onChange={e => setForm({ ...form, maintenance_retry_after: Number(e.target.value) || 3600 })} />
+              </Field>
+              <Field label={t('Eigene Wartungsseite (HTML)')} hint={t('Leer = eingebaute Standardseite. Platzhalter: {{site}}, {{retry_after}}.')}>
+                <Textarea value={form.maintenance_page || ''} onChange={e => setForm({ ...form, maintenance_page: e.target.value })} rows={10} />
+              </Field>
+              <Button variant="secondary" onClick={() => setForm({ ...form, maintenance_page: DEFAULT_MAINTENANCE_PAGE })}>
+                {t('Standardseite einsetzen')}
+              </Button>
             </div>
           )}
 
@@ -792,6 +851,24 @@ export default function SiteDetail() {
                     </Button>
                   </>
                 )}
+              </div>
+              <div className="sm:col-span-2 rounded-lg border border-slate-200 p-4">
+                <div className="text-sm font-semibold text-slate-800 mb-3">{t('HTTP-Methoden')}</div>
+                <MethodsEditor
+                  mode={locForm.methods_mode}
+                  methods={locForm.allowed_methods}
+                  inherited={{ mode: inherited('methods_mode') || 'all', methods: inherited('allowed_methods') || [] }}
+                  onChange={({ mode, methods }) => setLocForm({ ...locForm, methods_mode: mode, allowed_methods: methods })}
+                />
+              </div>
+              <div className="sm:col-span-2 rounded-lg border border-slate-200 p-4">
+                <div className="text-sm font-semibold text-slate-800 mb-3">{t('Weiterleitungen')}</div>
+                <RedirectEditor
+                  rules={locForm.redirects}
+                  onChange={v => setLocForm({ ...locForm, redirects: v })}
+                  allowInherit
+                  inheritedRules={form.redirects || []}
+                />
               </div>
             </div>
 

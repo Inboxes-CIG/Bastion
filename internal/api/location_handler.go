@@ -11,6 +11,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/audit"
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/db"
+	"github.com/inboxes-cig/bastion/internal/traffic"
 	"gorm.io/gorm"
 )
 
@@ -40,6 +41,9 @@ type locationRequest struct {
 	CacheMaxObjectKB           *int               `json:"cache_max_object_kb"`
 	AuthEnabled                *bool              `json:"auth_enabled"`
 	WAFMode                    *string            `json:"waf_mode"`
+	MethodsMode                string             `json:"methods_mode"`
+	AllowedMethods             []string           `json:"allowed_methods"`
+	Redirects                  *[]db.RedirectRule `json:"redirects"`
 	CustomFilters              *[]db.CustomFilter `json:"custom_filters"`
 	AuthUsersMode              string             `json:"auth_users_mode"`
 	IPRulesMode                string             `json:"ip_rules_mode"`
@@ -129,6 +133,19 @@ func (h *LocationHandler) Create(c *gin.Context) {
 			return
 		}
 	}
+	methodsMode, allowedMethods, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, true)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	var redirects []db.RedirectRule
+	if req.Redirects != nil {
+		redirects, err = traffic.ValidateRedirects(*req.Redirects)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+	}
 	prefix, err := normalizePathPrefix(req.PathPrefix)
 	if err != nil {
 		BadRequest(c, err.Error())
@@ -178,6 +195,9 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		CacheMaxObjectKB:           req.CacheMaxObjectKB,
 		AuthEnabled:                req.AuthEnabled,
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
+		MethodsMode:                methodsMode,
+		AllowedMethods:             db.StringArray(allowedMethods),
+		Redirects:                  redirects,
 		CustomFilters:              filterList(req.CustomFilters),
 		AuthUsersMode:              authUsersMode,
 		IPRulesMode:                ipRulesMode,
@@ -280,6 +300,23 @@ func (h *LocationHandler) Update(c *gin.Context) {
 	loc.CacheMaxObjectKB = req.CacheMaxObjectKB
 	loc.AuthEnabled = req.AuthEnabled
 	loc.WAFMode = normalizeWAFMode(req.WAFMode)
+	if req.MethodsMode != "" || req.AllowedMethods != nil {
+		mode, list, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, true)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		loc.MethodsMode = mode
+		loc.AllowedMethods = db.StringArray(list)
+	}
+	if req.Redirects != nil {
+		rules, err := traffic.ValidateRedirects(*req.Redirects)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		loc.Redirects = rules
+	}
 	loc.CustomFilters = filterList(req.CustomFilters)
 
 	if err := h.DB.Save(&loc).Error; err != nil {

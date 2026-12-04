@@ -32,6 +32,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/netguard"
 	"github.com/inboxes-cig/bastion/internal/ratelimit"
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
+	"github.com/inboxes-cig/bastion/internal/traffic"
 	"github.com/inboxes-cig/bastion/internal/waf"
 	"github.com/inboxes-cig/bastion/internal/web"
 	"github.com/quic-go/quic-go/http3"
@@ -660,6 +661,71 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 				silentBlock(sw)
 				return
 			}
+		}
+	}
+
+	// Maintenance mode is shown to everyone except the global and site IP
+	// allowlists. Security blocks above still take precedence.
+	if site.MaintenanceEnabled && !allowed {
+		siteAllowed := false
+		if s.Access != nil {
+			ipData := s.Access.Get(site.ID.String())
+			if loc.PathPrefix != "" && loc.IPRulesMode == "own" {
+				ipData = s.Access.GetLocation(site.ID.String(), loc.ID.String())
+			}
+			siteAllowed = ipData.Allowed(entry.ClientIP)
+		}
+		if !siteAllowed {
+			retry := site.MaintenanceRetryAfter
+			if retry <= 0 {
+				retry = 3600
+			}
+			entry.BlockReason = "maintenance"
+			sw.Header().Set("Retry-After", strconv.Itoa(retry))
+			sw.Header().Set("Cache-Control", "no-store")
+			sw.Header().Set("Content-Type", "text/html; charset=utf-8")
+			sw.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = sw.Write([]byte(traffic.MaintenanceHTML(site.Domain, site.MaintenancePage, retry)))
+			return
+		}
+	}
+
+	// Effective HTTP method allowlist (location overrides site, then template).
+	var tplMethodsMode string
+	var tplMethods []string
+	if tmpl != nil {
+		tplMethodsMode = tmpl.MethodsMode
+		tplMethods = tmpl.AllowedMethods
+	}
+	methodsMode, allowedMethods := traffic.EffectiveMethods(
+		loc.MethodsMode, loc.AllowedMethods,
+		site.MethodsMode, site.AllowedMethods,
+		tplMethodsMode, tplMethods,
+	)
+	if ok, allow := traffic.Allowed(r.Method, methodsMode, allowedMethods); !ok {
+		entry.BlockReason = "method_not_allowed"
+		sw.Header().Set("Allow", strings.Join(allow, ", "))
+		sw.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Redirects (location rules replace site rules when a location matches).
+	redirects := site.Redirects
+	if loc.Redirects != nil {
+		redirects = loc.Redirects
+	}
+	if rule := traffic.MatchRedirect(redirects, r.URL.Path); rule != nil {
+		target := traffic.RedirectLocation(*rule, r.URL.Path, r.URL.RawQuery)
+		if target != "" {
+			status := rule.Status
+			switch status {
+			case 301, 302, 307, 308:
+			default:
+				status = 301
+			}
+			entry.BlockReason = "redirect"
+			http.Redirect(sw, r, target, status)
+			return
 		}
 	}
 

@@ -3,9 +3,10 @@ import { api, getUser } from '../api.js'
 import { Card, Button, Input, Select, Field, Modal, Table, Toggle, Alert, EmptyState, Spinner, MultiSelect, Textarea } from '../components/UI.jsx'
 import Icon from '../components/Icon.jsx'
 import FilterEditor from '../components/FilterEditor.jsx'
+import MethodsEditor from '../components/MethodsEditor.jsx'
 import { t } from '../i18n.js'
 
-const empty = { name:'', description:'', tenant_id:'', upstream_url:'', upstream_host:'', upstream_sni_from_host:false, waf_mode:'off', custom_filters:[], upstream_insecure_skip_verify:false, geoip_enabled:false, geoip_mode:'allow', geoip_countries:[], http2_enabled:true, http3_enabled:false, force_https:true, hsts_enabled:true, hsts_max_age:31536000, websocket_enabled:false, compression_enabled:true, rate_limit_rps:0, rate_limit_burst:0, max_body_size_mb:0, cache_enabled:true, cache_ttl:60, cache_max_object_kb:256, cache_force:false, cache_allow_cookie:false, auth_enabled:false, custom_headers:{} }
+const empty = { name:'', description:'', tenant_id:'', upstream_url:'', upstream_host:'', upstream_sni_from_host:false, waf_mode:'off', custom_filters:[], upstream_insecure_skip_verify:false, geoip_enabled:false, geoip_mode:'allow', geoip_countries:[], http2_enabled:true, http3_enabled:false, force_https:true, hsts_enabled:true, hsts_max_age:31536000, websocket_enabled:false, compression_enabled:true, rate_limit_rps:0, rate_limit_burst:0, max_body_size_mb:0, cache_enabled:true, cache_ttl:60, cache_max_object_kb:256, cache_force:false, cache_allow_cookie:false, auth_enabled:false, methods_mode:'all', allowed_methods:[], custom_headers:{} }
 
 const TABS = [
   { id: 'general', label: t('Allgemein') },
@@ -46,6 +47,7 @@ export default function Templates() {
       hsts_max_age:tpl.hsts_max_age??31536000, websocket_enabled:tpl.websocket_enabled??false,
       compression_enabled:tpl.compression_enabled??true, rate_limit_rps:tpl.rate_limit_rps??0,
       rate_limit_burst:tpl.rate_limit_burst??0, max_body_size_mb:tpl.max_body_size_mb??0, cache_enabled:tpl.cache_enabled, cache_ttl:tpl.cache_ttl, cache_max_object_kb:tpl.cache_max_object_kb, cache_force:tpl.cache_force??false, cache_allow_cookie:tpl.cache_allow_cookie??false, auth_enabled:tpl.auth_enabled??false,
+      methods_mode:tpl.methods_mode||'all', allowed_methods:tpl.allowed_methods||[],
       custom_headers:tpl.custom_headers||{},
     })
     setCustomHeadersText(JSON.stringify(tpl.custom_headers || {}, null, 2))
@@ -156,6 +158,12 @@ export default function Templates() {
               <Field label={t('Rate Limit Burst')}><Input type="number" value={form.rate_limit_burst} onChange={e=>setForm({...form,rate_limit_burst:Number(e.target.value)})} /></Field>
               <Field label={t('Max Body Size (MB)')}><Input type="number" value={form.max_body_size_mb} onChange={e=>setForm({...form,max_body_size_mb:Number(e.target.value)})} /></Field>
             </div>
+            <MethodsEditor
+              mode={form.methods_mode}
+              methods={form.allowed_methods}
+              allowInherit={false}
+              onChange={({ mode, methods }) => setForm({ ...form, methods_mode: mode, allowed_methods: methods })}
+            />
           </div>
         )}
 

@@ -57,6 +57,18 @@ type CustomFilter struct {
 	Method         string `json:"method"`
 }
 
+// RedirectRule describes one HTTP redirect. From/To are paths or absolute
+// http(s) URLs; Match is "prefix" or "exact".
+type RedirectRule struct {
+	Enabled      bool   `json:"enabled"`
+	Match        string `json:"match"`
+	From         string `json:"from"`
+	To           string `json:"to"`
+	Status       int    `json:"status"`
+	PreservePath bool   `json:"preserve_path"`
+	KeepQuery    bool   `json:"keep_query"`
+}
+
 // SiteTemplate defines reusable site configuration defaults.
 type SiteTemplate struct {
 	ID          uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
@@ -90,6 +102,8 @@ type SiteTemplate struct {
 	CacheAllowCookie           *bool             `json:"cache_allow_cookie"`
 	AuthEnabled                *bool             `json:"auth_enabled"`
 	WAFMode                    *string           `json:"waf_mode"`
+	MethodsMode                string            `gorm:"not null;default:'all'" json:"methods_mode"`
+	AllowedMethods             StringArray       `gorm:"type:jsonb" json:"allowed_methods"`
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
 	CustomFilters              []CustomFilter    `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
 
@@ -133,6 +147,12 @@ type Site struct {
 	CacheAllowCookie           *bool             `json:"cache_allow_cookie"`
 	AuthEnabled                *bool             `json:"auth_enabled"`
 	WAFMode                    *string           `json:"waf_mode"`
+	MethodsMode                string            `gorm:"not null;default:'inherit'" json:"methods_mode"`
+	AllowedMethods             StringArray       `gorm:"type:jsonb" json:"allowed_methods"`
+	Redirects                  []RedirectRule    `gorm:"serializer:json;type:jsonb" json:"redirects"`
+	MaintenanceEnabled         bool              `gorm:"not null;default:false" json:"maintenance_enabled"`
+	MaintenancePage            string            `gorm:"type:text" json:"maintenance_page"`
+	MaintenanceRetryAfter      int               `gorm:"not null;default:3600" json:"maintenance_retry_after"`
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
 	CustomFilters              []CustomFilter    `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
 
@@ -175,6 +195,9 @@ type SiteLocation struct {
 	CacheMaxObjectKB           *int           `json:"cache_max_object_kb"`
 	AuthEnabled                *bool          `json:"auth_enabled"`
 	WAFMode                    *string        `json:"waf_mode"`
+	MethodsMode                string         `gorm:"not null;default:'inherit'" json:"methods_mode"`
+	AllowedMethods             StringArray    `gorm:"type:jsonb" json:"allowed_methods"`
+	Redirects                  []RedirectRule `gorm:"serializer:json;type:jsonb" json:"redirects"`
 	CustomFilters              []CustomFilter `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
 	AuthUsersMode              string         `gorm:"not null;default:inherit" json:"auth_users_mode"`
 	IPRulesMode                string         `gorm:"not null;default:inherit" json:"ip_rules_mode"`
