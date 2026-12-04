@@ -6,6 +6,7 @@ import Icon from '../components/Icon.jsx'
 import FilterEditor from '../components/FilterEditor.jsx'
 import MethodsEditor from '../components/MethodsEditor.jsx'
 import RedirectEditor from '../components/RedirectEditor.jsx'
+import BotEditor from '../components/BotEditor.jsx'
 import { t } from '../i18n.js'
 
 const DEFAULT_MAINTENANCE_PAGE = `<!doctype html>
@@ -28,6 +29,7 @@ function emptyForm() {
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
     cache_force: null, cache_allow_cookie: null, auth_enabled: null, waf_mode: null,
     methods_mode: 'inherit', allowed_methods: [], redirects: [],
+    bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null,
     maintenance_enabled: false, maintenance_page: '', maintenance_retry_after: 3600,
     custom_filters: null, custom_headers: null,
   }
@@ -43,6 +45,7 @@ function emptyLocation() {
     geoip_enabled: null, geoip_mode: null, geoip_countries: null,
     http3_enabled: null,
     methods_mode: 'inherit', allowed_methods: [], redirects: null,
+    bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null,
   }
 }
 
@@ -58,6 +61,7 @@ const TABS = [
   { id: 'cache', label: t('Cache') },
   { id: 'access', label: t('Zugriff') },
   { id: 'filters', label: t('Filter') },
+  { id: 'bots', label: t('Bots') },
   { id: 'advanced', label: t('Erweitert') },
 ]
 
@@ -132,6 +136,7 @@ export default function SiteDetail() {
   const [templates, setTemplates] = useState([])
   const [tenants, setTenants] = useState([])
   const [certs, setCerts] = useState([])
+  const [bots, setBots] = useState([])
   const [countries, setCountries] = useState([])
   const [loading, setLoading] = useState(!isNew)
   const [err, setErr] = useState('')
@@ -171,6 +176,7 @@ export default function SiteDetail() {
       cache_enabled: s.cache_enabled, cache_ttl: s.cache_ttl, cache_max_object_kb: s.cache_max_object_kb,
       cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled, waf_mode: s.waf_mode,
       methods_mode: s.methods_mode || 'inherit', allowed_methods: s.allowed_methods || [], redirects: s.redirects || [],
+      bot_mode: s.bot_mode || 'inherit', bot_allow: s.bot_allow || [], bot_block: s.bot_block || [], bot_verify: s.bot_verify ?? null, bot_exempt: s.bot_exempt ?? null,
       maintenance_enabled: !!s.maintenance_enabled, maintenance_page: s.maintenance_page || '', maintenance_retry_after: s.maintenance_retry_after || 3600,
       custom_filters: s.custom_filters ?? null, custom_headers: s.custom_headers ?? null,
     })
@@ -199,6 +205,7 @@ export default function SiteDetail() {
     api('/templates').then(d=>setTemplates(d.data||[])).catch(()=>{})
     api('/tenants').then(d=>setTenants(d.data||[])).catch(()=>{})
     api('/geoip/countries').then(d=>setCountries(d.data||[])).catch(()=>{})
+    api('/bots').then(d=>setBots(d.data||[])).catch(()=>{})
     loadCerts()
     loadSite()
     loadLocations()
@@ -291,6 +298,11 @@ export default function SiteDetail() {
         http3_enabled: locForm.http3_enabled,
         methods_mode: locForm.methods_mode || 'inherit',
         allowed_methods: locForm.allowed_methods || [],
+        bot_mode: locForm.bot_mode || 'inherit',
+        bot_allow: locForm.bot_allow || [],
+        bot_block: locForm.bot_block || [],
+        bot_verify: locForm.bot_verify,
+        bot_exempt: locForm.bot_exempt,
         redirects: locForm.redirects,
       }
       if (locForm.id) await api('/sites/'+id+'/locations/'+locForm.id, { method:'PUT', body: JSON.stringify(payload) })
@@ -304,6 +316,11 @@ export default function SiteDetail() {
     catch(e) { setLocErr(e.message) }
   }
   const inherited = (k) => (form[k] !== null && form[k] !== undefined) ? form[k] : (tmpl ? tmpl[k] : null)
+  const siteBotMode = (form.bot_mode && form.bot_mode !== 'inherit') ? form.bot_mode : (tmpl?.bot_mode || 'off')
+  const siteBotAllow = (form.bot_mode && form.bot_mode !== 'inherit') ? (form.bot_allow || []) : (tmpl?.bot_allow || [])
+  const siteBotBlock = (form.bot_mode && form.bot_mode !== 'inherit') ? (form.bot_block || []) : (tmpl?.bot_block || [])
+  const siteBotVerify = form.bot_verify ?? tmpl?.bot_verify ?? true
+  const siteBotExempt = form.bot_exempt ?? tmpl?.bot_exempt ?? true
 
   const save = async () => {
     setErr(''); setSaving(true)
@@ -752,6 +769,19 @@ export default function SiteDetail() {
             </div>
           )}
 
+          {tab === 'bots' && (
+            <BotEditor
+              bots={bots}
+              mode={form.bot_mode}
+              allow={form.bot_allow}
+              block={form.bot_block}
+              verify={form.bot_verify ?? tmpl?.bot_verify ?? true}
+              exempt={form.bot_exempt ?? tmpl?.bot_exempt ?? true}
+              inherited={{ mode: tmpl?.bot_mode || 'off', allow: tmpl?.bot_allow || [], block: tmpl?.bot_block || [] }}
+              onChange={({ mode, allow, block, verify, exempt }) => setForm({ ...form, bot_mode: mode, bot_allow: allow, bot_block: block, bot_verify: verify, bot_exempt: exempt })}
+            />
+          )}
+
           {tab === 'advanced' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <InheritText label="Upstream URL" value={form.upstream_url} onChange={v=>setForm({...form,upstream_url:v})} templateValue={tmpl?.upstream_url} placeholder="http://backend:8080" />
@@ -868,6 +898,19 @@ export default function SiteDetail() {
                   onChange={v => setLocForm({ ...locForm, redirects: v })}
                   allowInherit
                   inheritedRules={form.redirects || []}
+                />
+              </div>
+              <div className="sm:col-span-2 rounded-lg border border-slate-200 p-4">
+                <div className="text-sm font-semibold text-slate-800 mb-3">{t('Bots')}</div>
+                <BotEditor
+                  bots={bots}
+                  mode={locForm.bot_mode}
+                  allow={locForm.bot_allow}
+                  block={locForm.bot_block}
+                  verify={locForm.bot_verify ?? siteBotVerify}
+                  exempt={locForm.bot_exempt ?? siteBotExempt}
+                  inherited={{ mode: siteBotMode, allow: siteBotAllow, block: siteBotBlock }}
+                  onChange={({ mode, allow, block, verify, exempt }) => setLocForm({ ...locForm, bot_mode: mode, bot_allow: allow, bot_block: block, bot_verify: verify, bot_exempt: exempt })}
                 />
               </div>
             </div>

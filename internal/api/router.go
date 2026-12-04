@@ -112,6 +112,7 @@ func NewRouter(d Deps) *gin.Engine {
 	gaH := &GoodActorHandler{DB: d.DB, CS: d.CrowdSec}
 	notifH := &NotificationHandler{DB: d.DB, Settings: d.Settings, Notifier: d.Notifier}
 	badH := &BadBehaviorHandler{Settings: d.Settings, AutoBan: d.AutoBan}
+	botH := &BotHandler{}
 	versionH := &VersionHandler{CachePath: "/var/lib/bastion/version_cache.json"}
 	accessH := &SiteAccessHandler{DB: d.DB, Access: d.Access}
 	adminH := &AdminHandler{DB: d.DB, AdminHosts: d.AdminHosts}
@@ -177,6 +178,8 @@ func NewRouter(d Deps) *gin.Engine {
 
 			protected.GET("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Get)
 			protected.PUT("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Update)
+
+			protected.GET("/bots", botH.List)
 
 			protected.GET("/iplist", auth.RequireRole("superadmin"), iplH.List)
 			protected.POST("/iplist", auth.RequireRole("superadmin"), iplH.Create)

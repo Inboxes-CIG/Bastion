@@ -20,6 +20,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/accesslog"
 	"github.com/inboxes-cig/bastion/internal/adminaccess"
 	"github.com/inboxes-cig/bastion/internal/autoban"
+	"github.com/inboxes-cig/bastion/internal/bot"
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
@@ -54,6 +55,7 @@ type Server struct {
 	Access               *siteaccess.Cache
 	Lockout              *siteaccess.Lockout
 	AutoBan              *autoban.Detector
+	Bots                 *bot.Verifier
 	AdminAccess          *adminaccess.Cache
 	InsecureTransport    *http.Transport
 	HTTPAddr             string
@@ -121,7 +123,7 @@ func NewServer(db *gorm.DB, cm *cert.Manager, g *geoip.Lookup, cs *crowdsec.Clie
 	}
 	insecure := base.Clone()
 	insecure.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
-	return &Server{DB: db, Certs: cm, GeoIP: g, CrowdSec: cs, Log: lg, IPList: il, Filters: customfilter.NewCache(), RateLimiter: rl, Cache: ca, InsecureTransport: insecure, HTTPAddr: httpAddr, HTTPSAddr: httpsAddr, AdminHosts: ah}
+	return &Server{DB: db, Certs: cm, GeoIP: g, CrowdSec: cs, Log: lg, IPList: il, Filters: customfilter.NewCache(), RateLimiter: rl, Cache: ca, Bots: bot.NewVerifier(), InsecureTransport: insecure, HTTPAddr: httpAddr, HTTPSAddr: httpsAddr, AdminHosts: ah}
 }
 
 // statusRecorder captures status code and bytes for access logging while
@@ -408,6 +410,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed := false
 	siteAllowedForBan := false
+	botExempted := false
 	peerIP := remoteIP(r)
 	incomingForwarded := r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != ""
 	defer func() {
@@ -427,7 +430,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 					(s.IPList == nil || !s.IPList.IsAllowed(peerIP)) {
 					s.AutoBan.Observe(peerIP, entry.Status, false, false)
 				}
-			} else if !allowed && !siteAllowedForBan {
+			} else if !allowed && !siteAllowedForBan && !botExempted {
 				s.AutoBan.Observe(entry.ClientIP, entry.Status, false, false)
 			}
 		}
@@ -672,6 +675,60 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Bot policy (location overrides site, then template). Allowlisted bots
+	// can be exempted from rate limiting and bad-behavior counting.
+	if !allowed {
+		var tplBotMode string
+		var tplBotAllow, tplBotBlock []string
+		var tplBotVerify, tplBotExempt *bool
+		if tmpl != nil {
+			tplBotMode = tmpl.BotMode
+			tplBotAllow = tmpl.BotAllow
+			tplBotBlock = tmpl.BotBlock
+			tplBotVerify = tmpl.BotVerify
+			tplBotExempt = tmpl.BotExempt
+		}
+		policy := bot.EffectivePolicy(
+			loc.BotMode, loc.BotAllow, loc.BotBlock, loc.BotVerify, loc.BotExempt,
+			site.BotMode, site.BotAllow, site.BotBlock, site.BotVerify, site.BotExempt,
+			tplBotMode, tplBotAllow, tplBotBlock, tplBotVerify, tplBotExempt,
+		)
+		if info := bot.Detect(r.UserAgent()); info != nil {
+			allowListed := bot.Contains(policy.Allow, info.ID)
+			blockReason := ""
+			switch policy.Mode {
+			case "allowlist":
+				if !allowListed {
+					blockReason = "bot_block"
+				}
+			case "blocklist":
+				if bot.Contains(policy.Block, info.ID) {
+					blockReason = "bot_block"
+				}
+			}
+			verification := bot.Unknown
+			if policy.Verify && allowListed && len(info.VerifyDomains) > 0 {
+				if s.Bots == nil {
+					s.Bots = bot.NewVerifier()
+				}
+				verification = s.Bots.Verify(entry.ClientIP, info)
+				if verification == bot.Spoofed && policy.Mode != "off" {
+					blockReason = "bot_spoof"
+				}
+			}
+			if blockReason != "" {
+				entry.Blocked = true
+				entry.BlockReason = blockReason
+				log.Printf("bot: block=%s bot=%s host=%s ip=%s", blockReason, info.ID, entry.Host, entry.ClientIP)
+				silentBlock(sw)
+				return
+			}
+			if policy.Exempt && allowListed && verification != bot.Spoofed {
+				botExempted = true
+			}
+		}
+	}
+
 	// Maintenance mode is shown to everyone except the global and site IP
 	// allowlists. Security blocks above still take precedence.
 	if site.MaintenanceEnabled && !allowed {
@@ -885,7 +942,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Rate limiting (effective from site/template)
-	if !allowed && s.RateLimiter != nil {
+	if !allowed && !botExempted && s.RateLimiter != nil {
 		rps := 0
 		if loc.RateLimitRPS != nil {
 			rps = *loc.RateLimitRPS

@@ -65,6 +65,11 @@ type siteRequest struct {
 	WAFMode            *string            `json:"waf_mode"`
 	MethodsMode        string             `json:"methods_mode"`
 	AllowedMethods     []string           `json:"allowed_methods"`
+	BotMode            string             `json:"bot_mode"`
+	BotAllow           []string           `json:"bot_allow"`
+	BotBlock           []string           `json:"bot_block"`
+	BotVerify          *bool              `json:"bot_verify"`
+	BotExempt          *bool              `json:"bot_exempt"`
 	Redirects          *[]db.RedirectRule `json:"redirects"`
 	MaintenanceEnabled *bool              `json:"maintenance_enabled"`
 	MaintenancePage    *string            `json:"maintenance_page"`
@@ -91,6 +96,11 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		return
 	}
 	methodsMode, allowedMethods, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, true)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	botMode, botAllow, botBlock, err := normalizeBotPolicy(req.BotMode, req.BotAllow, req.BotBlock, true)
 	if err != nil {
 		BadRequest(c, err.Error())
 		return
@@ -174,6 +184,11 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
 		MethodsMode:                methodsMode,
 		AllowedMethods:             db.StringArray(allowedMethods),
+		BotMode:                    botMode,
+		BotAllow:                   botAllow,
+		BotBlock:                   botBlock,
+		BotVerify:                  req.BotVerify,
+		BotExempt:                  req.BotExempt,
 		Redirects:                  redirects,
 		MaintenanceEnabled:         maintenanceEnabled,
 		MaintenancePage:            maintenancePage,
@@ -338,6 +353,22 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		}
 		site.MethodsMode = mode
 		site.AllowedMethods = db.StringArray(list)
+	}
+	if req.BotMode != "" || req.BotAllow != nil || req.BotBlock != nil {
+		mode, allow, block, err := normalizeBotPolicy(req.BotMode, req.BotAllow, req.BotBlock, true)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		site.BotMode = mode
+		site.BotAllow = allow
+		site.BotBlock = block
+	}
+	if req.BotVerify != nil {
+		site.BotVerify = req.BotVerify
+	}
+	if req.BotExempt != nil {
+		site.BotExempt = req.BotExempt
 	}
 	if req.Redirects != nil {
 		rules, err := traffic.ValidateRedirects(*req.Redirects)

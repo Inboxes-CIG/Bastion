@@ -78,6 +78,11 @@ type templateRequest struct {
 	WAFMode                    *string            `json:"waf_mode"`
 	MethodsMode                string             `json:"methods_mode"`
 	AllowedMethods             []string           `json:"allowed_methods"`
+	BotMode                    string             `json:"bot_mode"`
+	BotAllow                   []string           `json:"bot_allow"`
+	BotBlock                   []string           `json:"bot_block"`
+	BotVerify                  *bool              `json:"bot_verify"`
+	BotExempt                  *bool              `json:"bot_exempt"`
 	CustomHeaders              map[string]string  `json:"custom_headers"`
 	CustomFilters              *[]db.CustomFilter `json:"custom_filters"`
 }
@@ -100,6 +105,11 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		return
 	}
 	methodsMode, allowedMethods, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, false)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	botMode, botAllow, botBlock, err := normalizeBotPolicy(req.BotMode, req.BotAllow, req.BotBlock, false)
 	if err != nil {
 		BadRequest(c, err.Error())
 		return
@@ -165,6 +175,11 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
 		MethodsMode:                methodsMode,
 		AllowedMethods:             db.StringArray(allowedMethods),
+		BotMode:                    botMode,
+		BotAllow:                   botAllow,
+		BotBlock:                   botBlock,
+		BotVerify:                  req.BotVerify,
+		BotExempt:                  req.BotExempt,
 		CustomHeaders:              customHeaders,
 		CustomFilters:              filterList(req.CustomFilters),
 	}
@@ -256,6 +271,22 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 		}
 		t.MethodsMode = mode
 		t.AllowedMethods = db.StringArray(list)
+	}
+	if req.BotMode != "" || req.BotAllow != nil || req.BotBlock != nil {
+		mode, allow, block, err := normalizeBotPolicy(req.BotMode, req.BotAllow, req.BotBlock, false)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		t.BotMode = mode
+		t.BotAllow = allow
+		t.BotBlock = block
+	}
+	if req.BotVerify != nil {
+		t.BotVerify = req.BotVerify
+	}
+	if req.BotExempt != nil {
+		t.BotExempt = req.BotExempt
 	}
 	t.CustomHeaders = customHeaders
 	t.CustomFilters = filterList(req.CustomFilters)

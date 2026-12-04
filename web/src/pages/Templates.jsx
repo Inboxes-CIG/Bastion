@@ -4,9 +4,10 @@ import { Card, Button, Input, Select, Field, Modal, Table, Toggle, Alert, EmptyS
 import Icon from '../components/Icon.jsx'
 import FilterEditor from '../components/FilterEditor.jsx'
 import MethodsEditor from '../components/MethodsEditor.jsx'
+import BotEditor from '../components/BotEditor.jsx'
 import { t } from '../i18n.js'
 
-const empty = { name:'', description:'', tenant_id:'', upstream_url:'', upstream_host:'', upstream_sni_from_host:false, waf_mode:'off', custom_filters:[], upstream_insecure_skip_verify:false, geoip_enabled:false, geoip_mode:'allow', geoip_countries:[], http2_enabled:true, http3_enabled:false, force_https:true, hsts_enabled:true, hsts_max_age:31536000, websocket_enabled:false, compression_enabled:true, rate_limit_rps:0, rate_limit_burst:0, max_body_size_mb:0, cache_enabled:true, cache_ttl:60, cache_max_object_kb:256, cache_force:false, cache_allow_cookie:false, auth_enabled:false, methods_mode:'all', allowed_methods:[], custom_headers:{} }
+const empty = { name:'', description:'', tenant_id:'', upstream_url:'', upstream_host:'', upstream_sni_from_host:false, waf_mode:'off', custom_filters:[], upstream_insecure_skip_verify:false, geoip_enabled:false, geoip_mode:'allow', geoip_countries:[], http2_enabled:true, http3_enabled:false, force_https:true, hsts_enabled:true, hsts_max_age:31536000, websocket_enabled:false, compression_enabled:true, rate_limit_rps:0, rate_limit_burst:0, max_body_size_mb:0, cache_enabled:true, cache_ttl:60, cache_max_object_kb:256, cache_force:false, cache_allow_cookie:false, auth_enabled:false, methods_mode:'all', allowed_methods:[], bot_mode:'off', bot_allow:[], bot_block:[], bot_verify:true, bot_exempt:true, custom_headers:{} }
 
 const TABS = [
   { id: 'general', label: t('Allgemein') },
@@ -27,6 +28,7 @@ export default function Templates() {
   const [tab, setTab] = useState('general')
   const [form, setForm] = useState(empty)
   const [countries, setCountries] = useState([])
+  const [bots, setBots] = useState([])
   const [customHeadersText, setCustomHeadersText] = useState('{}')
 
   const cu = getUser()
@@ -34,7 +36,7 @@ export default function Templates() {
   const myTenantId = isSuper ? '' : (cu?.tenant_id || '')
 
   const load = () => api('/templates').then(d=>setItems(d.data||[])).catch(e=>setErr(e.message))
-  useEffect(() => { load(); api('/tenants').then(d=>setTenants(d.data||[])).catch(()=>{}); api('/geoip/countries').then(d=>setCountries(d.data||[])).catch(()=>{}) }, [])
+  useEffect(() => { load(); api('/tenants').then(d=>setTenants(d.data||[])).catch(()=>{}); api('/geoip/countries').then(d=>setCountries(d.data||[])).catch(()=>{}); api('/bots').then(d=>setBots(d.data||[])).catch(()=>{}) }, [])
 
   const openNew = () => { setEditing(null); setTab('general'); setForm({...empty, tenant_id: myTenantId}); setCustomHeadersText('{}'); setOpen(true) }
   const openEdit = (tpl) => {
@@ -48,6 +50,7 @@ export default function Templates() {
       compression_enabled:tpl.compression_enabled??true, rate_limit_rps:tpl.rate_limit_rps??0,
       rate_limit_burst:tpl.rate_limit_burst??0, max_body_size_mb:tpl.max_body_size_mb??0, cache_enabled:tpl.cache_enabled, cache_ttl:tpl.cache_ttl, cache_max_object_kb:tpl.cache_max_object_kb, cache_force:tpl.cache_force??false, cache_allow_cookie:tpl.cache_allow_cookie??false, auth_enabled:tpl.auth_enabled??false,
       methods_mode:tpl.methods_mode||'all', allowed_methods:tpl.allowed_methods||[],
+      bot_mode:tpl.bot_mode||'off', bot_allow:tpl.bot_allow||[], bot_block:tpl.bot_block||[], bot_verify:tpl.bot_verify??true, bot_exempt:tpl.bot_exempt??true,
       custom_headers:tpl.custom_headers||{},
     })
     setCustomHeadersText(JSON.stringify(tpl.custom_headers || {}, null, 2))
@@ -207,6 +210,18 @@ export default function Templates() {
               <FilterEditor rules={form.custom_filters} onChange={v=>setForm({...form,custom_filters:v})} />
             </div>
             <Toggle checked={form.auth_enabled===true} onChange={v=>setForm({...form,auth_enabled:v})} label={t('Auth (Basic)')} />
+            <div className="pt-4 border-t border-slate-100">
+              <BotEditor
+                bots={bots}
+                mode={form.bot_mode}
+                allow={form.bot_allow}
+                block={form.bot_block}
+                verify={form.bot_verify}
+                exempt={form.bot_exempt}
+                allowInherit={false}
+                onChange={({ mode, allow, block, verify, exempt }) => setForm({ ...form, bot_mode: mode, bot_allow: allow, bot_block: block, bot_verify: verify, bot_exempt: exempt })}
+              />
+            </div>
           </div>
         )}
 

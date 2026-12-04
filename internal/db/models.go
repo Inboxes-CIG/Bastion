@@ -104,6 +104,11 @@ type SiteTemplate struct {
 	WAFMode                    *string           `json:"waf_mode"`
 	MethodsMode                string            `gorm:"not null;default:'all'" json:"methods_mode"`
 	AllowedMethods             StringArray       `gorm:"type:jsonb" json:"allowed_methods"`
+	BotMode                    string            `gorm:"not null;default:'off'" json:"bot_mode"`
+	BotAllow                   StringArray       `gorm:"type:jsonb" json:"bot_allow"`
+	BotBlock                   StringArray       `gorm:"type:jsonb" json:"bot_block"`
+	BotVerify                  *bool             `json:"bot_verify"`
+	BotExempt                  *bool             `json:"bot_exempt"`
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
 	CustomFilters              []CustomFilter    `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
 
@@ -149,6 +154,11 @@ type Site struct {
 	WAFMode                    *string           `json:"waf_mode"`
 	MethodsMode                string            `gorm:"not null;default:'inherit'" json:"methods_mode"`
 	AllowedMethods             StringArray       `gorm:"type:jsonb" json:"allowed_methods"`
+	BotMode                    string            `gorm:"not null;default:'inherit'" json:"bot_mode"`
+	BotAllow                   StringArray       `gorm:"type:jsonb" json:"bot_allow"`
+	BotBlock                   StringArray       `gorm:"type:jsonb" json:"bot_block"`
+	BotVerify                  *bool             `json:"bot_verify"`
+	BotExempt                  *bool             `json:"bot_exempt"`
 	Redirects                  []RedirectRule    `gorm:"serializer:json;type:jsonb" json:"redirects"`
 	MaintenanceEnabled         bool              `gorm:"not null;default:false" json:"maintenance_enabled"`
 	MaintenancePage            string            `gorm:"type:text" json:"maintenance_page"`
@@ -197,6 +207,11 @@ type SiteLocation struct {
 	WAFMode                    *string        `json:"waf_mode"`
 	MethodsMode                string         `gorm:"not null;default:'inherit'" json:"methods_mode"`
 	AllowedMethods             StringArray    `gorm:"type:jsonb" json:"allowed_methods"`
+	BotMode                    string         `gorm:"not null;default:'inherit'" json:"bot_mode"`
+	BotAllow                   StringArray    `gorm:"type:jsonb" json:"bot_allow"`
+	BotBlock                   StringArray    `gorm:"type:jsonb" json:"bot_block"`
+	BotVerify                  *bool          `json:"bot_verify"`
+	BotExempt                  *bool          `json:"bot_exempt"`
 	Redirects                  []RedirectRule `gorm:"serializer:json;type:jsonb" json:"redirects"`
 	CustomFilters              []CustomFilter `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
 	AuthUsersMode              string         `gorm:"not null;default:inherit" json:"auth_users_mode"`

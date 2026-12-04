@@ -43,6 +43,11 @@ type locationRequest struct {
 	WAFMode                    *string            `json:"waf_mode"`
 	MethodsMode                string             `json:"methods_mode"`
 	AllowedMethods             []string           `json:"allowed_methods"`
+	BotMode                    string             `json:"bot_mode"`
+	BotAllow                   []string           `json:"bot_allow"`
+	BotBlock                   []string           `json:"bot_block"`
+	BotVerify                  *bool              `json:"bot_verify"`
+	BotExempt                  *bool              `json:"bot_exempt"`
 	Redirects                  *[]db.RedirectRule `json:"redirects"`
 	CustomFilters              *[]db.CustomFilter `json:"custom_filters"`
 	AuthUsersMode              string             `json:"auth_users_mode"`
@@ -138,6 +143,11 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
+	botMode, botAllow, botBlock, err := normalizeBotPolicy(req.BotMode, req.BotAllow, req.BotBlock, true)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
 	var redirects []db.RedirectRule
 	if req.Redirects != nil {
 		redirects, err = traffic.ValidateRedirects(*req.Redirects)
@@ -197,6 +207,11 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
 		MethodsMode:                methodsMode,
 		AllowedMethods:             db.StringArray(allowedMethods),
+		BotMode:                    botMode,
+		BotAllow:                   botAllow,
+		BotBlock:                   botBlock,
+		BotVerify:                  req.BotVerify,
+		BotExempt:                  req.BotExempt,
 		Redirects:                  redirects,
 		CustomFilters:              filterList(req.CustomFilters),
 		AuthUsersMode:              authUsersMode,
@@ -308,6 +323,22 @@ func (h *LocationHandler) Update(c *gin.Context) {
 		}
 		loc.MethodsMode = mode
 		loc.AllowedMethods = db.StringArray(list)
+	}
+	if req.BotMode != "" || req.BotAllow != nil || req.BotBlock != nil {
+		mode, allow, block, err := normalizeBotPolicy(req.BotMode, req.BotAllow, req.BotBlock, true)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		loc.BotMode = mode
+		loc.BotAllow = allow
+		loc.BotBlock = block
+	}
+	if req.BotVerify != nil {
+		loc.BotVerify = req.BotVerify
+	}
+	if req.BotExempt != nil {
+		loc.BotExempt = req.BotExempt
 	}
 	if req.Redirects != nil {
 		rules, err := traffic.ValidateRedirects(*req.Redirects)
