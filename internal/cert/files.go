@@ -24,6 +24,7 @@ type manualMeta struct {
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	NotAfter  *time.Time `json:"not_after,omitempty"`
 	Source    string     `json:"source"`
+	HasCSR    bool       `json:"has_csr,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
 }
 
@@ -61,7 +62,7 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp, path)
 }
 
-func (m *Manager) writeCertFiles(id uuid.UUID, domain, tenantID, certPEM, keyPEM, issuer string, notBefore, notAfter *time.Time, createdAt time.Time) error {
+func (m *Manager) writeCertFiles(id uuid.UUID, domain, tenantID, certPEM, keyPEM, issuer, source string, notBefore, notAfter *time.Time, createdAt time.Time) error {
 	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
 		return fmt.Errorf("invalid cert/key: %w", err)
 	}
@@ -82,9 +83,13 @@ func (m *Manager) writeCertFiles(id uuid.UUID, domain, tenantID, certPEM, keyPEM
 	if createdAt.IsZero() {
 		createdAt = time.Now()
 	}
+	if source == "" {
+		source = "manual"
+	}
 	meta := manualMeta{
 		ID: id.String(), Domain: domain, TenantID: tenantID, Issuer: issuer,
-		NotBefore: notBefore, NotAfter: notAfter, Source: "manual", CreatedAt: createdAt,
+		NotBefore: notBefore, NotAfter: notAfter, Source: source,
+		HasCSR: m.hasCSRFile(id), CreatedAt: createdAt,
 	}
 	b, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
@@ -135,7 +140,7 @@ func (m *Manager) MigrateManual() error {
 		if issuer == "" {
 			issuer = c.Issuer
 		}
-		if err := m.writeCertFiles(c.ID, c.Domain, tenantIDString(c.TenantID), c.CertPEM, c.KeyPEM, issuer, nb, na, c.CreatedAt); err != nil {
+		if err := m.writeCertFiles(c.ID, c.Domain, tenantIDString(c.TenantID), c.CertPEM, c.KeyPEM, issuer, "manual", nb, na, c.CreatedAt); err != nil {
 			log.Printf("cert: migrate %s: %v", c.Domain, err)
 			if firstErr == nil {
 				firstErr = err
@@ -169,7 +174,7 @@ func tenantIDString(id uuid.UUID) string {
 
 // UpdateMeta refreshes meta.json after domain/tenant/auto-renew changes.
 func (m *Manager) UpdateMeta(cert *db.Certificate) error {
-	if cert == nil || cert.Source != "manual" || cert.CertPath == "" {
+	if cert == nil || cert.CertPath == "" {
 		return nil
 	}
 	certPEM, keyPEM, err := m.readCertPEM(cert)
@@ -177,12 +182,22 @@ func (m *Manager) UpdateMeta(cert *db.Certificate) error {
 		return err
 	}
 	issuer, nb, na, _ := parseCertMeta(certPEM)
-	return m.writeCertFiles(cert.ID, cert.Domain, tenantIDString(cert.TenantID), certPEM, keyPEM, issuer, nb, na, cert.CreatedAt)
+	source := cert.Source
+	if source == "" {
+		source = "manual"
+	}
+	return m.writeCertFiles(cert.ID, cert.Domain, tenantIDString(cert.TenantID), certPEM, keyPEM, issuer, source, nb, na, cert.CreatedAt)
 }
 
 // ReplaceManual validates and writes new PEM data for an existing manual
-// certificate, then refreshes the cache.
+// certificate, then refreshes the cache. The stored CSR is left unchanged.
 func (m *Manager) ReplaceManual(cert *db.Certificate, certPEM, keyPEM string) error {
+	return m.ReplaceManualWithCSR(cert, certPEM, keyPEM, "", false)
+}
+
+// ReplaceManualWithCSR replaces the certificate/key and optionally the stored
+// CSR. When setCSR is true an empty csrPEM removes the stored CSR.
+func (m *Manager) ReplaceManualWithCSR(cert *db.Certificate, certPEM, keyPEM, csrPEM string, setCSR bool) error {
 	if cert.Source != "manual" {
 		return fmt.Errorf("only manual certificates can be replaced")
 	}
@@ -190,12 +205,21 @@ func (m *Manager) ReplaceManual(cert *db.Certificate, certPEM, keyPEM string) er
 	if issuer == "" {
 		return fmt.Errorf("could not parse certificate")
 	}
-	oldCertPEM, oldKeyPEM, _ := m.readCertPEM(cert)
-	_ = oldKeyPEM
+	if setCSR {
+		if err := validateCSR(csrPEM); err != nil {
+			return err
+		}
+	}
+	oldCertPEM, _, _ := m.readCertPEM(cert)
 	oldNames := m.SANsFromPEM(oldCertPEM)
 	oldNames = append(oldNames, cert.Domain)
 
-	if err := m.writeCertFiles(cert.ID, cert.Domain, tenantIDString(cert.TenantID), certPEM, keyPEM, issuer, nb, na, cert.CreatedAt); err != nil {
+	if setCSR {
+		if err := m.writeCSRFile(cert.ID, csrPEM); err != nil {
+			return err
+		}
+	}
+	if err := m.writeCertFiles(cert.ID, cert.Domain, tenantIDString(cert.TenantID), certPEM, keyPEM, issuer, cert.Source, nb, na, cert.CreatedAt); err != nil {
 		return err
 	}
 	certPath, keyPath := m.certPaths(cert.ID)
@@ -206,6 +230,13 @@ func (m *Manager) ReplaceManual(cert *db.Certificate, certPEM, keyPEM string) er
 	cert.Issuer = issuer
 	cert.NotBefore = nb
 	cert.NotAfter = na
+	if setCSR {
+		if strings.TrimSpace(csrPEM) == "" {
+			cert.CSRPath = ""
+		} else {
+			cert.CSRPath = m.csrPath(cert.ID)
+		}
+	}
 	if err := m.DB.Save(cert).Error; err != nil {
 		return err
 	}

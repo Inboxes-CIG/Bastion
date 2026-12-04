@@ -50,7 +50,7 @@ func TestManualFilesRoundTrip(t *testing.T) {
 	nb := time.Now().Add(-time.Hour)
 	na := time.Now().Add(time.Hour)
 
-	if err := m.writeCertFiles(id, "example.test", "", certPEM, keyPEM, "test", &nb, &na, time.Now()); err != nil {
+	if err := m.writeCertFiles(id, "example.test", "", certPEM, keyPEM, "test", "manual", &nb, &na, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	certPath, keyPath := m.certPaths(id)

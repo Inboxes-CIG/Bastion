@@ -562,6 +562,21 @@ const en = {
   'Leeren': 'Clear',
   'Zeilen': 'lines',
   'Warte auf Logzeilen...': 'Waiting for log lines...',
+  'Selbstsigniert erstellen': 'Create self-signed',
+  'Selbstsigniertes Zertifikat erstellen': 'Create self-signed certificate',
+  'Selbstsigniertes Zertifikat erstellt: {domain}': 'Self-signed certificate created: {domain}',
+  'Mindestens eine Domain angeben.': 'Provide at least one domain.',
+  'Domains (eine pro Zeile oder mit Komma getrennt)': 'Domains (one per line or comma-separated)',
+  'Gültigkeit (Tage)': 'Validity (days)',
+  'Schlüsseltyp': 'Key type',
+  'CSR (optional, für spätere Verlängerung)': 'CSR (optional, for later renewal)',
+  'Wird nur aufbewahrt und nicht für TLS verwendet.': 'Stored only, not used for TLS.',
+  'Ein CSR ist gespeichert. Leer lassen = unverändert.': 'A CSR is stored. Leave empty = unchanged.',
+  'CSR herunterladen': 'Download CSR',
+  'Selbstsignierte Zertifikate werden von Browsern nicht vertrauenswürdig eingestuft. Nur für interne Tests oder Upstreams geeignet.': 'Browsers do not trust self-signed certificates. Use only for internal tests or upstreams.',
+  'Self-Signed für diese Site erstellen (Domain + Aliasse).': 'Create a self-signed certificate for this site (domain + aliases).',
+  'Self-Signed erstellen': 'Create self-signed',
+  'Erstelle...': 'Creating...',
 }
 
 const LANGS_KEY = 'bastion_lang'

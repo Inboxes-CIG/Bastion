@@ -123,6 +123,8 @@ export default function SiteDetail() {
   const [leEmail, setLeEmail] = useState('')
   const [leMsg, setLeMsg] = useState('')
   const [leBusy, setLeBusy] = useState(false)
+  const [selfBusy, setSelfBusy] = useState(false)
+  const [selfMsg, setSelfMsg] = useState('')
   const [cacheBusy, setCacheBusy] = useState(false)
   const [cacheMsg, setCacheMsg] = useState('')
   const [siteUsers, setSiteUsers] = useState([])
@@ -325,6 +327,16 @@ export default function SiteDetail() {
     } catch(e) { setLeMsg('Fehler: ' + e.message) } finally { setLeBusy(false) }
   }
 
+  const createSelfSigned = async () => {
+    setSelfMsg(''); setSelfBusy(true)
+    try {
+      const r = await api('/certificates/self-signed', { method:'POST', body: JSON.stringify({ site_id: id, validity_days: 365, key_type: 'ec256' }) })
+      setSelfMsg(t('Selbstsigniertes Zertifikat erstellt: {domain}', { domain: r.data.domain }))
+      const d = await api('/sites/'+id); applySite(d.data)
+      loadCerts()
+    } catch(e) { setSelfMsg('Fehler: ' + e.message) } finally { setSelfBusy(false) }
+  }
+
   const del = async () => {
     if (!confirm('Site wirklich löschen?')) return
     await api('/sites/'+id, { method:'DELETE' })
@@ -476,6 +488,15 @@ export default function SiteDetail() {
                   </div>
                 )}
                 {leMsg && <div className={`text-sm mt-2 ${leMsg.startsWith('Fehler')?'text-red-600':'text-emerald-600'}`}>{leMsg}</div>}
+                {!isNew && (
+                  <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm text-slate-600">{t('Self-Signed für diese Site erstellen (Domain + Aliasse).')}</div>
+                    <Button variant="secondary" onClick={createSelfSigned} disabled={selfBusy}>
+                      <Icon name="certs" className="w-4 h-4" /> {selfBusy ? t('Erstelle...') : t('Self-Signed erstellen')}
+                    </Button>
+                  </div>
+                )}
+                {selfMsg && <div className={`text-sm mt-2 ${selfMsg.startsWith('Fehler')?'text-red-600':'text-emerald-600'}`}>{selfMsg}</div>}
               </div>
 
               <Field label={t('Manuelles Zertifikat')}>

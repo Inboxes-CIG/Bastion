@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -92,9 +93,12 @@ func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 	return nil, fmt.Errorf("no certificate for %s", hello.ServerName)
 }
 
-func (m *Manager) AddManual(domain, certPEM, keyPEM string, tenantID string) error {
+func (m *Manager) AddManual(domain, certPEM, keyPEM, csrPEM string, tenantID string) error {
 	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
 		return fmt.Errorf("invalid cert/key: %w", err)
+	}
+	if err := validateCSR(csrPEM); err != nil {
+		return err
 	}
 	issuer, notBefore, notAfter, leaf := parseCertMeta(certPEM)
 	if issuer == "" {
@@ -102,7 +106,10 @@ func (m *Manager) AddManual(domain, certPEM, keyPEM string, tenantID string) err
 	}
 	id := uuid.New()
 	createdAt := time.Now()
-	if err := m.writeCertFiles(id, domain, tenantID, certPEM, keyPEM, issuer, notBefore, notAfter, createdAt); err != nil {
+	if err := m.writeCSRFile(id, csrPEM); err != nil {
+		return err
+	}
+	if err := m.writeCertFiles(id, domain, tenantID, certPEM, keyPEM, issuer, "manual", notBefore, notAfter, createdAt); err != nil {
 		return err
 	}
 	certPath, keyPath := m.certPaths(id)
@@ -116,6 +123,9 @@ func (m *Manager) AddManual(domain, certPEM, keyPEM string, tenantID string) err
 		CertPath:  certPath,
 		KeyPath:   keyPath,
 		CreatedAt: createdAt,
+	}
+	if strings.TrimSpace(csrPEM) != "" {
+		cert.CSRPath = m.csrPath(id)
 	}
 	if tenantID != "" {
 		if tid, err := uuid.Parse(tenantID); err == nil {
@@ -248,6 +258,139 @@ func (m *Manager) GenerateSelfSigned(hosts []string) (*tls.Certificate, error) {
 	m.Default = &cert
 	m.mu.Unlock()
 	return &cert, nil
+}
+
+// CreateSelfSigned generates a self-signed certificate for the given hosts,
+// stores it in the per-ID file layout and returns the DB record.
+func (m *Manager) CreateSelfSigned(hosts []string, validityDays int, keyType, tenantID string) (*db.Certificate, error) {
+	hosts = normalizeSelfSignedHosts(hosts)
+	if len(hosts) == 0 {
+		return nil, fmt.Errorf("no domains provided")
+	}
+	if validityDays <= 0 {
+		validityDays = 365
+	}
+	if validityDays > 3650 {
+		validityDays = 3650
+	}
+
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, err
+	}
+	notBefore := time.Now().Add(-time.Hour)
+	notAfter := time.Now().Add(time.Duration(validityDays) * 24 * time.Hour)
+
+	var pub, priv interface{}
+	var keyPEM []byte
+	keyUsage := x509.KeyUsageDigitalSignature
+	switch strings.ToLower(strings.TrimSpace(keyType)) {
+	case "", "ec", "ec256", "ecdsa":
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		pub, priv = &key.PublicKey, key
+		keyDER, err := x509.MarshalECPrivateKey(key)
+		if err != nil {
+			return nil, err
+		}
+		keyPEM = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	case "rsa2048", "rsa4096":
+		bits := 2048
+		if strings.EqualFold(keyType, "rsa4096") {
+			bits = 4096
+		}
+		key, err := rsa.GenerateKey(rand.Reader, bits)
+		if err != nil {
+			return nil, err
+		}
+		pub, priv = &key.PublicKey, key
+		keyPEM = pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+		keyUsage |= x509.KeyUsageKeyEncipherment
+	default:
+		return nil, fmt.Errorf("unsupported key type %q", keyType)
+	}
+
+	tmpl := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: hosts[0]},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		KeyUsage:              keyUsage,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+	}
+	for _, h := range hosts {
+		if ip := net.ParseIP(h); ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else {
+			tmpl.DNSNames = append(tmpl.DNSNames, h)
+		}
+	}
+	derBytes, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	if err != nil {
+		return nil, err
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derBytes})
+	// Validate the generated pair before it reaches the TLS cache.
+	c, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, err
+	}
+
+	id := uuid.New()
+	createdAt := time.Now()
+	if err := m.writeCertFiles(id, hosts[0], tenantID, string(certPEM), string(keyPEM), "self-signed", "selfsigned", &notBefore, &notAfter, createdAt); err != nil {
+		return nil, err
+	}
+	certPath, keyPath := m.certPaths(id)
+	cert := &db.Certificate{
+		ID:        id,
+		Domain:    hosts[0],
+		Issuer:    "self-signed",
+		NotBefore: &notBefore,
+		NotAfter:  &notAfter,
+		Source:    "selfsigned",
+		CertPath:  certPath,
+		KeyPath:   keyPath,
+		CreatedAt: createdAt,
+	}
+	if tenantID != "" {
+		if tid, err := uuid.Parse(tenantID); err == nil {
+			cert.TenantID = tid
+		}
+	}
+	if err := m.DB.Create(cert).Error; err != nil {
+		m.removeCertFiles(cert)
+		return nil, err
+	}
+
+	m.mu.Lock()
+	for _, h := range hosts {
+		cc := c
+		m.cache[strings.ToLower(h)] = &cc
+	}
+	m.mu.Unlock()
+	return cert, nil
+}
+
+func normalizeSelfSignedHosts(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, h := range in {
+		h = strings.ToLower(strings.TrimSpace(h))
+		h = strings.TrimSuffix(h, ".")
+		if h == "" || seen[h] {
+			continue
+		}
+		if strings.ContainsAny(h, " /\\") {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	return out
 }
 
 func (m *Manager) BootstrapAdmin(hosts []string) error {

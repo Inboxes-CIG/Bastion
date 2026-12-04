@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -22,15 +23,19 @@ type certRequest struct {
 	Domain   string `json:"domain" binding:"required"`
 	CertPEM  string `json:"cert_pem" binding:"required"`
 	KeyPEM   string `json:"key_pem" binding:"required"`
+	CSRPEM   string `json:"csr_pem"`
 	TenantID string `json:"tenant_id"`
 }
 
 func (h *CertHandler) List(c *gin.Context) {
 	var certs []db.Certificate
-	q := tenantScoped(c, h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, created_at"), "tenant_id")
+	q := tenantScoped(c, h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, email, csr_path, created_at"), "tenant_id")
 	if err := q.Find(&certs).Error; err != nil {
 		InternalError(c, err.Error())
 		return
+	}
+	for i := range certs {
+		certs[i].HasCSR = h.Certs.HasCSR(&certs[i])
 	}
 	OK(c, certs)
 }
@@ -53,7 +58,7 @@ func (h *CertHandler) Upload(c *gin.Context) {
 		}
 		req.TenantID = cl.TenantID.String()
 	}
-	if err := h.Certs.AddManual(req.Domain, req.CertPEM, req.KeyPEM, req.TenantID); err != nil {
+	if err := h.Certs.AddManual(req.Domain, req.CertPEM, req.KeyPEM, req.CSRPEM, req.TenantID); err != nil {
 		BadRequest(c, err.Error())
 		return
 	}
@@ -66,6 +71,7 @@ type certUpdateRequest struct {
 	AutoRenew *bool   `json:"auto_renew"`
 	CertPEM   *string `json:"cert_pem"`
 	KeyPEM    *string `json:"key_pem"`
+	CSRPEM    *string `json:"csr_pem"`
 }
 
 func (h *CertHandler) Update(c *gin.Context) {
@@ -91,6 +97,10 @@ func (h *CertHandler) Update(c *gin.Context) {
 	var req certUpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		BadRequest(c, err.Error())
+		return
+	}
+	if req.CSRPEM != nil && cert.Source != "manual" {
+		BadRequest(c, "only manual certificates can store a CSR")
 		return
 	}
 
@@ -140,7 +150,11 @@ func (h *CertHandler) Update(c *gin.Context) {
 		replace = true
 	}
 	if replace {
-		if err := h.Certs.ReplaceManual(&cert, *req.CertPEM, *req.KeyPEM); err != nil {
+		csr := ""
+		if req.CSRPEM != nil {
+			csr = *req.CSRPEM
+		}
+		if err := h.Certs.ReplaceManualWithCSR(&cert, *req.CertPEM, *req.KeyPEM, csr, req.CSRPEM != nil); err != nil {
 			BadRequest(c, err.Error())
 			return
 		}
@@ -158,6 +172,16 @@ func (h *CertHandler) Update(c *gin.Context) {
 	if cert.Source == "manual" && cert.CertPath != "" {
 		if err := h.Certs.UpdateMeta(&cert); err != nil {
 			InternalError(c, err.Error())
+			return
+		}
+	}
+	if req.CSRPEM != nil {
+		if cert.Source != "manual" {
+			BadRequest(c, "only manual certificates can store a CSR")
+			return
+		}
+		if err := h.Certs.SetCSR(&cert, *req.CSRPEM); err != nil {
+			BadRequest(c, err.Error())
 			return
 		}
 	}
@@ -253,6 +277,110 @@ func (h *CertHandler) Issue(c *gin.Context) {
 	OK(c, gin.H{"domains": valid, "excluded": excluded, "status": "issued"})
 }
 
+type selfSignedRequest struct {
+	Domains      []string `json:"domains"`
+	Domain       string   `json:"domain"`
+	SiteID       string   `json:"site_id"`
+	ValidityDays int      `json:"validity_days"`
+	KeyType      string   `json:"key_type"`
+	TenantID     string   `json:"tenant_id"`
+}
+
+// SelfSigned creates a self-signed certificate, optionally for a site and
+// assigning it to that site in one step.
+func (h *CertHandler) SelfSigned(c *gin.Context) {
+	var req selfSignedRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	cl := auth.ClaimsFromContext(c)
+	if cl == nil {
+		Unauthorized(c, "unauthorized")
+		return
+	}
+
+	tenantID := req.TenantID
+	var domains []string
+	var site *db.Site
+	if req.SiteID != "" {
+		var s db.Site
+		if err := h.DB.First(&s, "id = ?", req.SiteID).Error; err != nil {
+			NotFound(c, "site not found")
+			return
+		}
+		if !canAccessTenant(c, &s.TenantID) {
+			NotFound(c, "site not found")
+			return
+		}
+		site = &s
+		domains = append(domains, s.Domain)
+		domains = append(domains, s.ExtraDomains...)
+		tenantID = s.TenantID.String()
+	} else {
+		if cl.RoleName != "superadmin" {
+			Forbidden(c, "creating self-signed certificates for free domains requires superadmin")
+			return
+		}
+		if len(req.Domains) > 0 {
+			domains = req.Domains
+		} else if req.Domain != "" {
+			domains = []string{req.Domain}
+		}
+	}
+	if len(domains) == 0 {
+		BadRequest(c, "no domains provided")
+		return
+	}
+	if cl.RoleName != "superadmin" {
+		if cl.TenantID == nil {
+			Forbidden(c, "forbidden")
+			return
+		}
+		tenantID = cl.TenantID.String()
+	}
+
+	crt, err := h.Certs.CreateSelfSigned(domains, req.ValidityDays, req.KeyType, tenantID)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	if site != nil {
+		if err := h.DB.Model(site).Update("cert_id", crt.ID).Error; err != nil {
+			InternalError(c, err.Error())
+			return
+		}
+	}
+	audit.SetDetail(c, "Selbstsigniertes Zertifikat \""+crt.Domain+"\" erstellt")
+	Created(c, crt)
+}
+
+// DownloadCSR returns the stored CSR for a manual certificate.
+func (h *CertHandler) DownloadCSR(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		BadRequest(c, "invalid id")
+		return
+	}
+	var cert db.Certificate
+	if err := h.DB.First(&cert, "id = ?", id).Error; err != nil {
+		NotFound(c, "cert not found")
+		return
+	}
+	if !canAccessTenant(c, &cert.TenantID) {
+		NotFound(c, "cert not found")
+		return
+	}
+	csr, err := h.Certs.ReadCSR(&cert)
+	if err != nil || strings.TrimSpace(csr) == "" {
+		NotFound(c, "csr not found")
+		return
+	}
+	name := strings.NewReplacer("/", "_", "\\", "_", " ", "_").Replace(cert.Domain)
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name+".csr"))
+	c.Data(http.StatusOK, "application/pkcs10", []byte(csr))
+}
+
 func (h *CertHandler) Delete(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -283,7 +411,7 @@ func (h *CertHandler) Get(c *gin.Context) {
 		return
 	}
 	var cert db.Certificate
-	if err := h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, created_at").First(&cert, "id = ?", id).Error; err != nil {
+	if err := h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, email, csr_path, created_at").First(&cert, "id = ?", id).Error; err != nil {
 		NotFound(c, "cert not found")
 		return
 	}
@@ -291,5 +419,6 @@ func (h *CertHandler) Get(c *gin.Context) {
 		NotFound(c, "cert not found")
 		return
 	}
+	cert.HasCSR = h.Certs.HasCSR(&cert)
 	OK(c, cert)
 }

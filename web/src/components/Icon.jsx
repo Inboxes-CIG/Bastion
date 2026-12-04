@@ -23,6 +23,7 @@ const P = {
   alert: "M12 2L1 21h22L12 2zm1 15h-2v2h2v-2zm0-9h-2v7h2V8z",
   info: "M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z",
   refresh: "M4 4v6h6M20 20v-6h-6M4 10a8 8 0 0114-4l2 2M20 14a8 8 0 01-14 4l-2-2",
+  download: "M12 3v12m0 0l4-4m-4 4l-4-4M4 21h16",
 }
 
 export default function Icon({ name, className = "w-5 h-5", stroke = false }) {
