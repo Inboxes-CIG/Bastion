@@ -13,10 +13,12 @@ import (
 	"github.com/inboxes-cig/bastion/internal/auth"
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
+	"github.com/inboxes-cig/bastion/internal/certnotify"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/extblocklist"
 	"github.com/inboxes-cig/bastion/internal/geoip"
 	"github.com/inboxes-cig/bastion/internal/iplist"
+	"github.com/inboxes-cig/bastion/internal/settings"
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
 	"github.com/inboxes-cig/bastion/internal/web"
 	"gorm.io/gorm"
@@ -40,6 +42,8 @@ type Deps struct {
 	AdminAccess          *adminaccess.Cache
 	GeoIP                *geoip.Lookup
 	APIKeys              *apikeys.Service
+	Settings             *settings.Store
+	Notifier             *certnotify.Service
 }
 
 func securityHeaders() gin.HandlerFunc {
@@ -104,6 +108,7 @@ func NewRouter(d Deps) *gin.Engine {
 	csH := &CrowdSecHandler{CS: d.CrowdSec}
 	auditH := &AuditHandler{DB: d.DB}
 	gaH := &GoodActorHandler{DB: d.DB, CS: d.CrowdSec}
+	notifH := &NotificationHandler{DB: d.DB, Settings: d.Settings, Notifier: d.Notifier}
 	versionH := &VersionHandler{CachePath: "/var/lib/bastion/version_cache.json"}
 	accessH := &SiteAccessHandler{DB: d.DB, Access: d.Access}
 	adminH := &AdminHandler{DB: d.DB, AdminHosts: d.AdminHosts}
@@ -159,6 +164,13 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.GET("/cache", cacheH.Get)
 			protected.PUT("/cache/config", auth.RequireRole("superadmin"), cacheH.Update)
 			protected.POST("/cache/clear", auth.RequireRole("superadmin", "tenant_admin"), cacheH.Clear)
+
+			protected.GET("/settings/notifications", notifH.GetGlobal)
+			protected.PUT("/settings/notifications", auth.RequireRole("superadmin"), notifH.UpdateGlobal)
+			protected.POST("/settings/notifications/test", auth.RequireRole("superadmin"), notifH.Test)
+			protected.POST("/settings/notifications/check", auth.RequireRole("superadmin"), notifH.Check)
+			protected.GET("/settings/notifications/tenant", notifH.GetTenant)
+			protected.PUT("/settings/notifications/tenant", auth.RequireRole("superadmin", "tenant_admin"), notifH.UpdateTenant)
 
 			protected.GET("/iplist", auth.RequireRole("superadmin"), iplH.List)
 			protected.POST("/iplist", auth.RequireRole("superadmin"), iplH.Create)

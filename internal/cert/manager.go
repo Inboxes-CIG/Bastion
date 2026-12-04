@@ -201,6 +201,30 @@ func (m *Manager) DeleteByID(id uuid.UUID) error {
 	return nil
 }
 
+// Names returns the certificate's SANs plus its display domain.
+func (m *Manager) Names(cert *db.Certificate) []string {
+	if cert == nil {
+		return nil
+	}
+	certPEM, _, err := m.readCertPEM(cert)
+	if err != nil {
+		return []string{cert.Domain}
+	}
+	names := m.SANsFromPEM(certPEM)
+	names = append(names, cert.Domain)
+	seen := map[string]bool{}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n == "" || seen[strings.ToLower(n)] {
+			continue
+		}
+		seen[strings.ToLower(n)] = true
+		out = append(out, n)
+	}
+	return out
+}
+
 func (m *Manager) GenerateSelfSigned(hosts []string) (*tls.Certificate, error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

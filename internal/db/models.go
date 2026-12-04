@@ -12,6 +12,9 @@ type Tenant struct {
 	Name                 string         `gorm:"not null" json:"name"`
 	Slug                 string         `gorm:"uniqueIndex;not null" json:"slug"`
 	AllowedUpstreamHosts StringArray    `gorm:"type:jsonb" json:"allowed_upstream_hosts"`
+	NotifyEnabled        bool           `gorm:"not null;default:false" json:"notify_enabled"`
+	NotifyRecipients     StringArray    `gorm:"type:jsonb" json:"notify_recipients"`
+	NotifyDaysBefore     int            `gorm:"not null;default:30" json:"notify_days_before"`
 	CreatedAt            time.Time      `json:"created_at"`
 	UpdatedAt            time.Time      `json:"updated_at"`
 	DeletedAt            gorm.DeletedAt `gorm:"index" json:"-"`
@@ -201,6 +204,16 @@ type Certificate struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 }
 
+// CertificateNotice records an expiry notification so each certificate is
+// only reported once per expiry date and threshold.
+type CertificateNotice struct {
+	ID       uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	CertID   uuid.UUID `gorm:"type:uuid;uniqueIndex:idx_cert_notice;not null" json:"cert_id"`
+	NotAfter time.Time `gorm:"uniqueIndex:idx_cert_notice;not null" json:"not_after"`
+	Days     int       `gorm:"uniqueIndex:idx_cert_notice;not null" json:"days"`
+	SentAt   time.Time `json:"sent_at"`
+}
+
 type IPListEntry struct {
 	ID        uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	Kind      string     `gorm:"not null" json:"kind"`
@@ -357,5 +370,5 @@ type RefreshToken struct {
 }
 
 func AutoMigrate(d *gorm.DB) error {
-	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{})
+	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{})
 }

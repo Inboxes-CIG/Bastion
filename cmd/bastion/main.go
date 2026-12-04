@@ -15,6 +15,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/autoban"
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
+	"github.com/inboxes-cig/bastion/internal/certnotify"
 	"github.com/inboxes-cig/bastion/internal/config"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/db"
@@ -23,6 +24,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/iplist"
 	"github.com/inboxes-cig/bastion/internal/proxy"
 	"github.com/inboxes-cig/bastion/internal/ratelimit"
+	"github.com/inboxes-cig/bastion/internal/settings"
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
 	"github.com/inboxes-cig/bastion/internal/system"
 	"os"
@@ -122,6 +124,9 @@ func main() {
 	if err := cm.LoadAll(); err != nil {
 		log.Printf("cert load: %v", err)
 	}
+	settingsStore := settings.New("/var/lib/bastion/settings.json")
+	notifier := certnotify.New(database, cm, settingsStore)
+	go notifier.Run(6*time.Hour, time.Minute)
 	adminHosts := cfg.Server.AdminHosts
 	if len(adminHosts) == 0 {
 		adminHosts = []string{"localhost"}
@@ -292,6 +297,8 @@ func main() {
 		AdminAccess:          adminAccess,
 		GeoIP:                g,
 		APIKeys:              apiKeys,
+		Settings:             settingsStore,
+		Notifier:             notifier,
 	})
 	go func() {
 		sig := make(chan os.Signal, 1)
