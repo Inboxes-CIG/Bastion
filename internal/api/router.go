@@ -11,6 +11,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/apikeys"
 	"github.com/inboxes-cig/bastion/internal/audit"
 	"github.com/inboxes-cig/bastion/internal/auth"
+	"github.com/inboxes-cig/bastion/internal/autoban"
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/certnotify"
@@ -44,6 +45,7 @@ type Deps struct {
 	APIKeys              *apikeys.Service
 	Settings             *settings.Store
 	Notifier             *certnotify.Service
+	AutoBan              *autoban.Detector
 }
 
 func securityHeaders() gin.HandlerFunc {
@@ -109,6 +111,7 @@ func NewRouter(d Deps) *gin.Engine {
 	auditH := &AuditHandler{DB: d.DB}
 	gaH := &GoodActorHandler{DB: d.DB, CS: d.CrowdSec}
 	notifH := &NotificationHandler{DB: d.DB, Settings: d.Settings, Notifier: d.Notifier}
+	badH := &BadBehaviorHandler{Settings: d.Settings, AutoBan: d.AutoBan}
 	versionH := &VersionHandler{CachePath: "/var/lib/bastion/version_cache.json"}
 	accessH := &SiteAccessHandler{DB: d.DB, Access: d.Access}
 	adminH := &AdminHandler{DB: d.DB, AdminHosts: d.AdminHosts}
@@ -171,6 +174,9 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.POST("/settings/notifications/check", auth.RequireRole("superadmin"), notifH.Check)
 			protected.GET("/settings/notifications/tenant", notifH.GetTenant)
 			protected.PUT("/settings/notifications/tenant", auth.RequireRole("superadmin", "tenant_admin"), notifH.UpdateTenant)
+
+			protected.GET("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Get)
+			protected.PUT("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Update)
 
 			protected.GET("/iplist", auth.RequireRole("superadmin"), iplH.List)
 			protected.POST("/iplist", auth.RequireRole("superadmin"), iplH.Create)

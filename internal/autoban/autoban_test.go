@@ -40,7 +40,7 @@ func TestDetectorThreshold(t *testing.T) {
 	}
 }
 
-func TestDetectorIgnoresNon404AndExemptClients(t *testing.T) {
+func TestDetectorIgnoresUntrackedAndExemptClients(t *testing.T) {
 	var mu sync.Mutex
 	var banned []string
 	d := New(Config{Enabled: true, Threshold: 1, WindowSeconds: 60}, func(ip string) {
@@ -53,13 +53,61 @@ func TestDetectorIgnoresNon404AndExemptClients(t *testing.T) {
 	d.Observe("198.51.100.2", 404, true, false)  // admin
 	d.Observe("198.51.100.3", 404, false, true)  // allow-listed
 	d.Observe("", 404, false, false)             // no IP
-	d.Observe("198.51.100.4", 403, false, false) // blocked
+	d.Observe("198.51.100.4", 429, false, false) // rate limit
+	d.Observe("198.51.100.5", 444, false, false) // silent block
+	d.Observe("198.51.100.6", 500, false, false) // upstream error
 	time.Sleep(50 * time.Millisecond)
 
 	mu.Lock()
 	defer mu.Unlock()
 	if len(banned) != 0 {
 		t.Fatalf("unexpected bans: %v", banned)
+	}
+}
+
+func TestDetectorCountsConfiguredStatuses(t *testing.T) {
+	var mu sync.Mutex
+	var banned []string
+	d := New(Config{Enabled: true, Statuses: []int{401, 403}, Threshold: 1, WindowSeconds: 60}, func(ip string) {
+		mu.Lock()
+		banned = append(banned, ip)
+		mu.Unlock()
+	})
+	d.Observe("203.0.113.20", 401, false, false)
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(banned) != 1 {
+		t.Fatalf("401 should ban, got %v", banned)
+	}
+}
+
+func TestUpdateConfigTakesEffect(t *testing.T) {
+	var mu sync.Mutex
+	var banned []string
+	d := New(Config{Enabled: true, Statuses: []int{404}, Threshold: 2, WindowSeconds: 60}, func(ip string) {
+		mu.Lock()
+		banned = append(banned, ip)
+		mu.Unlock()
+	})
+	d.Observe("203.0.113.30", 401, false, false)
+	d.Observe("203.0.113.30", 401, false, false)
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	if len(banned) != 0 {
+		mu.Unlock()
+		t.Fatalf("401 counted before update: %v", banned)
+	}
+	mu.Unlock()
+
+	d.UpdateConfig(Config{Enabled: true, Statuses: []int{401}, Threshold: 2, WindowSeconds: 60})
+	d.Observe("203.0.113.30", 401, false, false)
+	d.Observe("203.0.113.30", 401, false, false)
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(banned) != 1 {
+		t.Fatalf("updated config did not trigger: %v", banned)
 	}
 }
 

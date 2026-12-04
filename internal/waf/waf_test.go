@@ -38,11 +38,31 @@ func TestSQLiMatches(t *testing.T) {
 	}
 }
 
+func TestLFIMatches(t *testing.T) {
+	cases := []string{
+		`?file=../../etc/passwd`,
+		`?file=%2e%2e%2f%2e%2e%2fetc%2fpasswd`,
+		`?file=php://filter/convert.base64-encode/resource=index.php`,
+		`?file=/proc/self/environ`,
+		`?file=C:%5Cwindows%5Cwin.ini`,
+		`?file=test%00.php`,
+	}
+	for _, raw := range cases {
+		req := httptest.NewRequest("GET", "/download"+raw, nil)
+		if m := InspectRequest(req, 4096); m.Category != "lfi" {
+			t.Fatalf("%s: match = %+v, want lfi", raw, m)
+		}
+	}
+}
+
 func TestBenignRequestsDoNotMatch(t *testing.T) {
 	cases := []string{
 		`?q=select+a+value+from+the+list`,
 		`?q=hello+world`,
 		`?q=%3Cb%3Ebold%3C%2Fb%3E`,
+		`?path=/files/report.pdf`,
+		`?q=two..dots`,
+		`?url=https://example.com/docs`,
 	}
 	for _, raw := range cases {
 		req := httptest.NewRequest("GET", "/search"+raw, nil)

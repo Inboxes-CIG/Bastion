@@ -5,15 +5,20 @@ import (
 	"time"
 )
 
-// Config controls the 404 flood detector.
+// DefaultStatuses are the client-error responses that count as bad behavior.
+var DefaultStatuses = []int{400, 401, 403, 404, 405, 406, 408, 409, 410, 422}
+
+// Config controls the bad-behavior detector.
 type Config struct {
 	Enabled       bool
+	Statuses      []int
 	Threshold     int
 	WindowSeconds int
 }
 
-// Detector counts 404 responses per client IP inside a fixed window and calls
-// OnBan once when the threshold is reached. It is safe for concurrent use.
+// Detector counts tracked responses per client IP inside a fixed window and
+// calls OnBan once when the threshold is reached. It is safe for concurrent
+// use and supports live configuration updates.
 type Detector struct {
 	cfg   Config
 	onBan func(ip string)
@@ -29,15 +34,22 @@ type counter struct {
 	first time.Time
 }
 
-func New(cfg Config, onBan func(ip string)) *Detector {
+func normalizeConfig(cfg Config) Config {
 	if cfg.Threshold <= 0 {
 		cfg.Threshold = 50
 	}
 	if cfg.WindowSeconds <= 0 {
 		cfg.WindowSeconds = 600
 	}
+	if len(cfg.Statuses) == 0 {
+		cfg.Statuses = append([]int(nil), DefaultStatuses...)
+	}
+	return cfg
+}
+
+func New(cfg Config, onBan func(ip string)) *Detector {
 	return &Detector{
-		cfg:         cfg,
+		cfg:         normalizeConfig(cfg),
 		onBan:       onBan,
 		counts:      map[string]*counter{},
 		banned:      map[string]time.Time{},
@@ -45,16 +57,43 @@ func New(cfg Config, onBan func(ip string)) *Detector {
 	}
 }
 
-// Observe records one response. Admin requests, globally allow-listed clients
-// and anything that is not a 404 are ignored.
+// UpdateConfig applies new settings without discarding in-flight counters or
+// active bans.
+func (d *Detector) UpdateConfig(cfg Config) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.cfg = normalizeConfig(cfg)
+	d.mu.Unlock()
+}
+
+func (d *Detector) Config() Config {
+	if d == nil {
+		return Config{}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c := d.cfg
+	c.Statuses = append([]int(nil), d.cfg.Statuses...)
+	return c
+}
+
+// Observe records one response. Admin requests, allow-listed clients and
+// statuses that are not configured are ignored. 429 and our own silent 444
+// blocks never count.
 func (d *Detector) Observe(ip string, status int, admin, allowed bool) {
-	if d == nil || !d.cfg.Enabled || ip == "" || admin || allowed || status != 404 {
+	if d == nil || ip == "" || admin || allowed {
 		return
 	}
 	now := time.Now()
-	window := time.Duration(d.cfg.WindowSeconds) * time.Second
 
 	d.mu.Lock()
+	if !d.cfg.Enabled || !statusTracked(d.cfg.Statuses, status) {
+		d.mu.Unlock()
+		return
+	}
+	window := time.Duration(d.cfg.WindowSeconds) * time.Second
 	if _, ok := d.banned[ip]; ok {
 		d.mu.Unlock()
 		return
@@ -65,7 +104,6 @@ func (d *Detector) Observe(ip string, status int, admin, allowed bool) {
 		d.counts[ip] = c
 	}
 	c.count++
-
 	reached := c.count >= d.cfg.Threshold
 	if reached {
 		d.banned[ip] = now
@@ -81,9 +119,21 @@ func (d *Detector) Observe(ip string, status int, admin, allowed bool) {
 	}
 }
 
-// Forget clears the suppression and the 404 counter for an IP. main.go calls
-// it when a timed auto-ban expires so the next occurrence escalates to the
-// next tier instead of being silently dropped.
+func statusTracked(statuses []int, status int) bool {
+	if status == 429 || status == 444 || status < 400 || status > 499 {
+		return false
+	}
+	for _, s := range statuses {
+		if s == status {
+			return true
+		}
+	}
+	return false
+}
+
+// Forget clears the suppression and counter for an IP. main.go calls it when
+// a timed auto-ban expires so the next occurrence escalates to the next tier
+// instead of being silently dropped.
 func (d *Detector) Forget(ip string) {
 	if d == nil {
 		return

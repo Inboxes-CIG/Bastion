@@ -35,6 +35,11 @@ var rules = []rule{
 	{category: "sqli", id: "sqli-file-access", re: regexp.MustCompile(`(?i)\b(?:xp_cmdshell|load_file|into\s+outfile)\b`)},
 	{category: "sqli", id: "sqli-tautology", re: regexp.MustCompile(`(?i)(?:'|")\s*(?:or|and)\s+['"]?\w+['"]?\s*=\s*['"]?\w+`)},
 	{category: "sqli", id: "sqli-drop-table", re: regexp.MustCompile(`(?i)\b(?:drop|truncate)\s+table\b`)},
+
+	{category: "lfi", id: "lfi-path-traversal", re: regexp.MustCompile(`(?:^|[\\/])\.\.(?:[\\/]|$)`)},
+	{category: "lfi", id: "lfi-sensitive-file", re: regexp.MustCompile(`(?i)(?:^|[\\/])(?:etc[\\/](?:passwd|shadow|group|hosts)|proc[\\/]self[\\/](?:environ|cmdline)|windows[\\/](?:win\.ini|system32)|boot\.ini|win\.ini)`)},
+	{category: "lfi", id: "lfi-wrapper", re: regexp.MustCompile(`(?i)\b(?:php|file|data|expect|zip|phar|glob|compress\.zlib)://`)},
+	{category: "lfi", id: "lfi-null-byte", re: regexp.MustCompile("\x00")},
 }
 
 // InspectRequest scans the URL, a few common headers and (when safe) the
@@ -88,6 +93,19 @@ func variants(s string) []string {
 	cur := s
 	for i := 0; i < 3; i++ {
 		next, err := url.QueryUnescape(cur)
+		if err != nil || next == cur {
+			break
+		}
+		cur = next
+		add(cur)
+	}
+	add(html.UnescapeString(cur))
+
+	// PathUnescape keeps '+' literal, unlike QueryUnescape, and catches
+	// encoded traversal in path segments.
+	cur = s
+	for i := 0; i < 3; i++ {
+		next, err := url.PathUnescape(cur)
 		if err != nil || next == cur {
 			break
 		}

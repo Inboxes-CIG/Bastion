@@ -5,8 +5,10 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Notifications is the global SMTP configuration plus defaults for
@@ -59,14 +61,61 @@ func (n *Notifications) normalize() {
 	}
 }
 
+var defaultBadStatuses = []int{400, 401, 403, 404, 405, 406, 408, 409, 410, 422}
+
+// BadBehavior controls the response-status based auto-ban detector.
+type BadBehavior struct {
+	Enabled       bool   `json:"enabled"`
+	Statuses      []int  `json:"statuses"`
+	Threshold     int    `json:"threshold"`
+	WindowSeconds int    `json:"window_seconds"`
+	FirstBan      string `json:"first_ban"`
+	SecondBan     string `json:"second_ban"`
+}
+
+func (b *BadBehavior) normalize() {
+	seen := map[int]bool{}
+	out := make([]int, 0, len(b.Statuses))
+	for _, s := range b.Statuses {
+		if s < 400 || s > 499 || s == 429 || s == 444 || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		out = append([]int(nil), defaultBadStatuses...)
+	}
+	sort.Ints(out)
+	b.Statuses = out
+	if b.Threshold <= 0 {
+		b.Threshold = 50
+	}
+	if b.WindowSeconds <= 0 {
+		b.WindowSeconds = 600
+	}
+	if d, err := time.ParseDuration(strings.TrimSpace(b.FirstBan)); err != nil || d <= 0 {
+		b.FirstBan = "10m"
+	}
+	if d, err := time.ParseDuration(strings.TrimSpace(b.SecondBan)); err != nil || d <= 0 {
+		b.SecondBan = "24h"
+	}
+}
+
+type Security struct {
+	BadBehavior BadBehavior `json:"bad_behavior"`
+}
+
 type Config struct {
 	Notifications Notifications `json:"notifications"`
+	Security      Security      `json:"security"`
 }
 
 type Store struct {
-	mu   sync.RWMutex
-	cfg  Config
-	path string
+	mu             sync.RWMutex
+	cfg            Config
+	path           string
+	hasBadBehavior bool
 }
 
 func New(path string) *Store {
@@ -81,8 +130,29 @@ func New(path string) *Store {
 			}
 		}
 	}
+	bb := s.cfg.Security.BadBehavior
+	s.hasBadBehavior = bb.Enabled || len(bb.Statuses) > 0 || bb.Threshold > 0 ||
+		bb.WindowSeconds > 0 || bb.FirstBan != "" || bb.SecondBan != ""
 	s.cfg.Notifications.normalize()
+	s.cfg.Security.BadBehavior.normalize()
 	return s
+}
+
+// EnsureBadBehavior installs defaults when no bad-behavior settings have been
+// persisted yet. It is used to migrate the old config.yaml values once.
+func (s *Store) EnsureBadBehavior(def BadBehavior) error {
+	s.mu.Lock()
+	changed := !s.hasBadBehavior
+	if changed {
+		def.normalize()
+		s.cfg.Security.BadBehavior = def
+		s.hasBadBehavior = true
+	}
+	s.mu.Unlock()
+	if changed {
+		return s.persist()
+	}
+	return nil
 }
 
 func copyStrings(in []string) []string {
@@ -97,6 +167,7 @@ func (s *Store) Get() Config {
 	defer s.mu.RUnlock()
 	c := s.cfg
 	c.Notifications.FallbackRecipients = copyStrings(s.cfg.Notifications.FallbackRecipients)
+	c.Security.BadBehavior.Statuses = append([]int(nil), s.cfg.Security.BadBehavior.Statuses...)
 	return c
 }
 
@@ -104,6 +175,15 @@ func (s *Store) UpdateNotifications(n Notifications) error {
 	n.normalize()
 	s.mu.Lock()
 	s.cfg.Notifications = n
+	s.mu.Unlock()
+	return s.persist()
+}
+
+func (s *Store) UpdateBadBehavior(b BadBehavior) error {
+	b.normalize()
+	s.mu.Lock()
+	s.cfg.Security.BadBehavior = b
+	s.hasBadBehavior = true
 	s.mu.Unlock()
 	return s.persist()
 }

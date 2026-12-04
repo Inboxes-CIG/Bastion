@@ -636,6 +636,19 @@ const en = {
   'Eigene Wartungsseite (HTML)': 'Custom maintenance page (HTML)',
   'Leer = eingebaute Standardseite. Platzhalter: {{site}}, {{retry_after}}.': 'Empty = built-in default page. Placeholders: {{site}}, {{retry_after}}.',
   'Standardseite einsetzen': 'Insert default page',
+  'Bad Behavior': 'Bad Behavior',
+  'Fehlerantworten pro IP zählen und automatisch sperren': 'Count error responses per IP and ban automatically',
+  'Zählende Statuscodes': 'Counted status codes',
+  '429, 444 und 5xx werden nie gezählt. Basic-Auth-401 zählt mit.': '429, 444 and 5xx are never counted. Basic auth 401 counts.',
+  'Mindestens einen Statuscode auswählen.': 'Select at least one status code.',
+  'Schwelle (Treffer)': 'Threshold (hits)',
+  'Anzahl gezählter Antworten pro IP im Zeitfenster.': 'Number of counted responses per IP within the window.',
+  'Zeitfenster (Sekunden)': 'Window (seconds)',
+  'Erste Sperre': 'First ban',
+  'Dauerformat, z. B. 10m oder 1h.': 'Duration format, e.g. 10m or 1h.',
+  'Zweite Sperre': 'Second ban',
+  'Dauerformat, z. B. 24h oder 168h.': 'Duration format, e.g. 24h or 168h.',
+  'Nach der Schwelle wird die IP gesperrt: Stufe 1, danach Stufe 2, danach dauerhaft. Die Sperre erscheint in der IP-Liste als auto_ban.': 'After the threshold the IP is banned: tier 1, then tier 2, then permanently. The ban appears in the IP list as auto_ban.',
 }
 
 const LANGS_KEY = 'bastion_lang'

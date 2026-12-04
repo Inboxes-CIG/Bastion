@@ -407,6 +407,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		Proto:     r.Proto,
 	}
 	allowed := false
+	siteAllowedForBan := false
 	peerIP := remoteIP(r)
 	incomingForwarded := r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != ""
 	defer func() {
@@ -416,18 +417,18 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if !skipLog && s.Log != nil {
 			s.Log.Record(entry)
 		}
-		if s.AutoBan != nil && !skipLog && entry.Status == http.StatusNotFound {
+		if s.AutoBan != nil && !skipLog {
 			if entry.Admin {
 				// Admin hosts are normally exempt from IP blocks to avoid
-				// locking out operators, but unauthenticated 404 probes
-				// should still feed the auto-ban detector. Use the real peer
-				// IP and skip spoofable forwarding headers.
+				// locking out operators, but unauthenticated probes should
+				// still feed the detector. Use the real peer IP and skip
+				// spoofable forwarding headers.
 				if !incomingForwarded && r.Header.Get("Authorization") == "" &&
 					(s.IPList == nil || !s.IPList.IsAllowed(peerIP)) {
 					s.AutoBan.Observe(peerIP, entry.Status, false, false)
 				}
-			} else if !allowed {
-				s.AutoBan.Observe(entry.ClientIP, entry.Status, false, allowed)
+			} else if !allowed && !siteAllowedForBan {
+				s.AutoBan.Observe(entry.ClientIP, entry.Status, false, false)
 			}
 		}
 	}()
@@ -545,6 +546,13 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	loc := &db.SiteLocation{}
 	if l := matchLocation(site.Locations, r.URL.Path); l != nil {
 		loc = l
+	}
+	if s.Access != nil {
+		ipData := s.Access.Get(site.ID.String())
+		if loc.PathPrefix != "" && loc.IPRulesMode == "own" {
+			ipData = s.Access.GetLocation(site.ID.String(), loc.ID.String())
+		}
+		siteAllowedForBan = ipData.Allowed(entry.ClientIP)
 	}
 
 	// Effective response options (site overrides, inherited from the template).
@@ -667,15 +675,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Maintenance mode is shown to everyone except the global and site IP
 	// allowlists. Security blocks above still take precedence.
 	if site.MaintenanceEnabled && !allowed {
-		siteAllowed := false
-		if s.Access != nil {
-			ipData := s.Access.Get(site.ID.String())
-			if loc.PathPrefix != "" && loc.IPRulesMode == "own" {
-				ipData = s.Access.GetLocation(site.ID.String(), loc.ID.String())
-			}
-			siteAllowed = ipData.Allowed(entry.ClientIP)
-		}
-		if !siteAllowed {
+		if !siteAllowedForBan {
 			retry := site.MaintenanceRetryAfter
 			if retry <= 0 {
 				retry = 3600

@@ -125,6 +125,20 @@ func main() {
 		log.Printf("cert load: %v", err)
 	}
 	settingsStore := settings.New("/var/lib/bastion/settings.json")
+	autoBanEnabled := true
+	if cfg.Security.AutoBan404.Enabled != nil {
+		autoBanEnabled = *cfg.Security.AutoBan404.Enabled
+	}
+	if err := settingsStore.EnsureBadBehavior(settings.BadBehavior{
+		Enabled:       autoBanEnabled,
+		Statuses:      append([]int(nil), autoban.DefaultStatuses...),
+		Threshold:     cfg.Security.AutoBan404.Threshold,
+		WindowSeconds: cfg.Security.AutoBan404.WindowSeconds,
+		FirstBan:      cfg.Security.AutoBan404.FirstBan,
+		SecondBan:     cfg.Security.AutoBan404.SecondBan,
+	}); err != nil {
+		log.Printf("settings: bad behavior defaults: %v", err)
+	}
 	notifier := certnotify.New(database, cm, settingsStore)
 	go notifier.Run(6*time.Hour, time.Minute)
 	adminHosts := cfg.Server.AdminHosts
@@ -152,24 +166,23 @@ func main() {
 	ps.AllowedUpstreamHosts = cfg.Security.Upstream.AllowedHosts
 	ps.AdminAccess = adminAccess
 
-	autoBanEnabled := true
-	if cfg.Security.AutoBan404.Enabled != nil {
-		autoBanEnabled = *cfg.Security.AutoBan404.Enabled
-	}
-	firstBanDur, fderr := time.ParseDuration(cfg.Security.AutoBan404.FirstBan)
-	if fderr != nil || firstBanDur <= 0 {
-		firstBanDur = 10 * time.Minute
-	}
-	secondBanDur, sderr := time.ParseDuration(cfg.Security.AutoBan404.SecondBan)
-	if sderr != nil || secondBanDur <= 0 {
-		secondBanDur = 24 * time.Hour
-	}
+	bb := settingsStore.Get().Security.BadBehavior
 	ps.AutoBan = autoban.New(autoban.Config{
-		Enabled:       autoBanEnabled,
-		Threshold:     cfg.Security.AutoBan404.Threshold,
-		WindowSeconds: cfg.Security.AutoBan404.WindowSeconds,
+		Enabled:       bb.Enabled,
+		Statuses:      bb.Statuses,
+		Threshold:     bb.Threshold,
+		WindowSeconds: bb.WindowSeconds,
 	}, func(ip string) {
 		now := time.Now()
+		bb := settingsStore.Get().Security.BadBehavior
+		firstBanDur, fderr := time.ParseDuration(bb.FirstBan)
+		if fderr != nil || firstBanDur <= 0 {
+			firstBanDur = 10 * time.Minute
+		}
+		secondBanDur, sderr := time.ParseDuration(bb.SecondBan)
+		if sderr != nil || secondBanDur <= 0 {
+			secondBanDur = 24 * time.Hour
+		}
 
 		// Escalation tier from the persisted strike counter; strikes decay
 		// after 30 days of good behaviour.
@@ -202,12 +215,12 @@ func main() {
 		case strike.Strikes <= 1:
 			t := now.Add(firstBanDur)
 			exp = &t
-			tier = "Stufe 1 (" + cfg.Security.AutoBan404.FirstBan + ")"
+			tier = "Stufe 1 (" + bb.FirstBan + ")"
 			time.AfterFunc(firstBanDur+2*time.Second, func() { ps.AutoBan.Forget(ip) })
 		case strike.Strikes == 2:
 			t := now.Add(secondBanDur)
 			exp = &t
-			tier = "Stufe 2 (" + cfg.Security.AutoBan404.SecondBan + ")"
+			tier = "Stufe 2 (" + bb.SecondBan + ")"
 			time.AfterFunc(secondBanDur+2*time.Second, func() { ps.AutoBan.Forget(ip) })
 		default:
 			tier = "Stufe " + strconv.Itoa(strike.Strikes) + " (dauerhaft)"
@@ -215,7 +228,7 @@ func main() {
 
 		// Replace previous auto-ban rows for this IP, then insert the new tier.
 		database.Where("kind = ? AND value = ? AND source = ?", "deny", ip, "auto_ban").Delete(&db.IPListEntry{})
-		if err := database.Create(&db.IPListEntry{Kind: "deny", Value: ip, Note: "404 – auto (" + tier + ")", ExpiresAt: exp, Source: "auto_ban"}).Error; err != nil {
+		if err := database.Create(&db.IPListEntry{Kind: "deny", Value: ip, Note: "Bad Behavior – auto (" + tier + ")", ExpiresAt: exp, Source: "auto_ban"}).Error; err != nil {
 			log.Printf("auto-ban %s: %v", ip, err)
 			return
 		}
@@ -234,7 +247,7 @@ func main() {
 			Path:       "/",
 			Status:     403,
 			IP:         ip,
-			Details:    "Auto-Ban " + tier + " nach wiederholten 404-Antworten",
+			Details:    "Auto-Ban " + tier + " nach wiederholten Fehlerantworten",
 		}).Error
 		if err := ipL.Reload(); err != nil {
 			log.Printf("auto-ban reload ip list: %v", err)
@@ -299,6 +312,7 @@ func main() {
 		APIKeys:              apiKeys,
 		Settings:             settingsStore,
 		Notifier:             notifier,
+		AutoBan:              ps.AutoBan,
 	})
 	go func() {
 		sig := make(chan os.Signal, 1)

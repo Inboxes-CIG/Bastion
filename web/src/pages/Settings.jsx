@@ -4,6 +4,7 @@ import { Card, Alert, Spinner, Button, Input, Select, Field, Badge, Toggle } fro
 import GuiSecurity from '../components/GuiSecurity.jsx'
 import ApiSettings from '../components/ApiSettings.jsx'
 import NotificationsSettings from '../components/NotificationsSettings.jsx'
+import BadBehaviorSettings from '../components/BadBehaviorSettings.jsx'
 import { t, currentLang, setLang, LANGS } from '../i18n.js'
 
 function Row({ label, value }) {
@@ -69,6 +70,7 @@ export default function Settings() {
       { id: 'guicert', label: t("GUI-Zertifikat (Let's Encrypt)") },
       { id: 'cache', label: t('Response-Cache') },
       { id: 'guisec', label: t('GUI-Security') },
+      { id: 'badbehavior', label: t('Bad Behavior') },
     ] : []),
     ...(isSuper || user.role === 'tenant_admin' ? [{ id: 'notifications', label: t('Benachrichtigungen') }] : []),
     ...(canApi ? [{ id: 'api', label: t('API') }] : []),
@@ -298,6 +300,8 @@ export default function Settings() {
       )}
 
       {section === 'guisec' && isSuper && <GuiSecurity />}
+
+      {section === 'badbehavior' && isSuper && <BadBehaviorSettings />}
 
       {section === 'notifications' && (isSuper || user.role === 'tenant_admin') && <NotificationsSettings />}
 
