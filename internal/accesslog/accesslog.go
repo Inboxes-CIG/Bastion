@@ -111,6 +111,9 @@ type Logger struct {
 	seq     uint64
 	nextSub uint64
 	subs    map[uint64]chan Entry
+
+	topMu    sync.Mutex
+	topCache map[string]topCacheEntry
 }
 
 func New(capacity int) *Logger {

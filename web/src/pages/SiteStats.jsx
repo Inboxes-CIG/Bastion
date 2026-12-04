@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { Card, Select, Field, Input, Alert, Spinner } from '../components/UI.jsx'
 import DomainList from '../components/DomainList.jsx'
+import TopStats from '../components/TopStats.jsx'
 import { t } from '../i18n.js'
 
 const RANGES = [
@@ -31,6 +32,7 @@ function Rows({ title, rows }) {
 }
 
 export default function SiteStats() {
+  const [tab, setTab] = useState('overview')
   const [range, setRange] = useState('24h')
   const [q, setQ] = useState('')
   const [data, setData] = useState(null)
@@ -57,6 +59,17 @@ export default function SiteStats() {
 
   return (
     <div className="space-y-4 max-w-7xl">
+      <div className="flex flex-wrap gap-1 border-b border-slate-200">
+        <button type="button" onClick={() => setTab('overview')}
+          className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === 'overview' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+          {t('Übersicht')}
+        </button>
+        <button type="button" onClick={() => setTab('top')}
+          className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === 'top' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+          {t('Top-IPs & Agents')}
+        </button>
+      </div>
+      {tab === 'top' ? <TopStats /> : (<>
       <div className="flex flex-col sm:flex-row sm:items-end gap-3">
         <Field label={t('Zeitraum')} className="sm:w-64">
           <Select value={range} onChange={e => setRange(e.target.value)}>
@@ -106,6 +119,7 @@ export default function SiteStats() {
           })}
         </div>
       )}
+      </>)}
     </div>
   )
 }

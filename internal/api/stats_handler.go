@@ -188,6 +188,86 @@ func (h *StatsHandler) SiteStats(c *gin.Context) {
 	OK(c, resp)
 }
 
+// Top returns the most frequent blocked/allowed IPs and agents for a time
+// range, optionally filtered by site, IP and agent.
+func (h *StatsHandler) Top(c *gin.Context) {
+	cl := auth.ClaimsFromContext(c)
+	if cl == nil {
+		Unauthorized(c, "unauthorized")
+		return
+	}
+	rng := c.DefaultQuery("range", "24h")
+	now := time.Now()
+	var since time.Time
+	switch rng {
+	case "1h":
+		since = now.Add(-time.Hour)
+	case "7d":
+		since = now.AddDate(0, 0, -7)
+	case "30d":
+		since = now.AddDate(0, 0, -30)
+	case "all":
+		// zero = all retained logs
+	default:
+		rng = "24h"
+		since = now.Add(-24 * time.Hour)
+	}
+	limit := 10
+	if n, err := strconv.Atoi(c.DefaultQuery("limit", "10")); err == nil {
+		limit = n
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	site := strings.TrimSpace(c.Query("site"))
+
+	var sites []db.Site
+	q := h.DB.Select("id, tenant_id, domain, extra_domains")
+	if site != "" {
+		q = q.Where("LOWER(domain) = ?", strings.ToLower(site))
+	}
+	if cl.RoleName != "superadmin" {
+		if cl.TenantID == nil {
+			OK(c, accesslog.TopStats{Since: since, BlockedIPs: []accesslog.IPStat{}, AllowedIPs: []accesslog.IPStat{}, Agents: []accesslog.AgentStat{}})
+			return
+		}
+		q = q.Where("tenant_id = ?", *cl.TenantID)
+	}
+	if err := q.Find(&sites).Error; err != nil {
+		InternalError(c, err.Error())
+		return
+	}
+	if site != "" && len(sites) == 0 {
+		NotFound(c, "site not found")
+		return
+	}
+	var domains map[string]bool
+	if !(cl.RoleName == "superadmin" && site == "") {
+		domains = map[string]bool{}
+		for _, s := range sites {
+			domains[strings.ToLower(s.Domain)] = true
+			for _, d := range s.ExtraDomains {
+				domains[strings.ToLower(d)] = true
+			}
+		}
+	}
+
+	res := accesslog.TopStats{Since: since, BlockedIPs: []accesslog.IPStat{}, AllowedIPs: []accesslog.IPStat{}, Agents: []accesslog.AgentStat{}}
+	if h.Log != nil {
+		res = h.Log.TopStatsSince(accesslog.TopQuery{
+			Since:       since,
+			Domains:     domains,
+			IPFilter:    c.Query("ip"),
+			AgentFilter: c.Query("agent"),
+			Limit:       limit,
+		})
+	}
+	OK(c, res)
+}
+
 func (h *StatsHandler) LogFiles(c *gin.Context) {
 	if h.Log == nil || !isSuperadmin(c) {
 		OK(c, []accesslog.LogFile{})

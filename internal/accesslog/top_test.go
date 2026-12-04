@@ -1,0 +1,63 @@
+package accesslog
+
+import (
+	"testing"
+	"time"
+)
+
+func TestTopStatsSince(t *testing.T) {
+	l := NewWithPersistence(t.TempDir(), 100, 30)
+	now := time.Now()
+	add := func(ip, domain, reason, ua string, blocked bool) {
+		l.Record(Entry{
+			Time: now, ClientIP: ip, Domain: domain, Host: domain,
+			Status: 200, Blocked: blocked, BlockReason: reason, UserAgent: ua,
+		})
+	}
+	uaGPT := "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)"
+	uaChrome := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/157.0.0.0 Safari/537.36"
+	add("10.0.0.1", "app.test", "waf_lfi", uaChrome, true)
+	add("10.0.0.1", "app.test", "waf_lfi", uaChrome, true)
+	add("10.0.0.1", "app.test", "bot_block", uaGPT, true)
+	add("10.0.0.2", "app.test", "", uaChrome, false)
+	add("10.0.0.2", "app.test", "", uaGPT, false)
+	add("10.0.0.3", "app.test", "crowdsec", uaChrome, true)
+	add("10.0.0.4", "other.test", "crowdsec", uaChrome, true)
+	l.Close()
+
+	res := l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Domains: map[string]bool{"app.test": true}, Limit: 10})
+	if res.Total != 6 || res.Blocked != 4 || res.Allowed != 2 {
+		t.Fatalf("totals: %+v", res)
+	}
+	if len(res.BlockedIPs) != 2 || res.BlockedIPs[0].IP != "10.0.0.1" || res.BlockedIPs[0].Count != 3 {
+		t.Fatalf("blocked ips: %+v", res.BlockedIPs)
+	}
+	if res.BlockedIPs[0].Reasons["waf_lfi"] != 2 || res.BlockedIPs[0].Reasons["bot_block"] != 1 {
+		t.Fatalf("reasons: %+v", res.BlockedIPs[0].Reasons)
+	}
+	if len(res.AllowedIPs) != 1 || res.AllowedIPs[0].IP != "10.0.0.2" || res.AllowedIPs[0].Count != 2 {
+		t.Fatalf("allowed ips: %+v", res.AllowedIPs)
+	}
+	agents := map[string]int64{}
+	for _, a := range res.Agents {
+		agents[a.Label] = a.Count
+	}
+	if agents["GPTBot (OpenAI)"] != 2 || agents[uaChrome] != 4 {
+		t.Fatalf("agents: %+v", agents)
+	}
+
+	res = l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Domains: map[string]bool{"app.test": true}, IPFilter: "10.0.0.1", Limit: 10})
+	if len(res.BlockedIPs) != 1 || len(res.AllowedIPs) != 0 {
+		t.Fatalf("ip filter: %+v", res)
+	}
+
+	res = l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Domains: map[string]bool{"app.test": true}, AgentFilter: "gptbot", Limit: 10})
+	if len(res.Agents) != 1 || res.Agents[0].Label != "GPTBot (OpenAI)" || res.Agents[0].Count != 2 {
+		t.Fatalf("agent filter: %+v", res.Agents)
+	}
+
+	res = l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Domains: map[string]bool{"app.test": true}, Limit: 1})
+	if len(res.BlockedIPs) != 1 || len(res.AllowedIPs) != 1 || len(res.Agents) != 1 {
+		t.Fatalf("limit: %+v", res)
+	}
+}
