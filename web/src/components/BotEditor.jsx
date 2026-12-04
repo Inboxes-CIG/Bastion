@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { Input, Select, Toggle, Field, Alert, Badge } from './UI.jsx'
 import { t } from '../i18n.js'
 
-const CATEGORY_ORDER = ['search', 'ai', 'seo', 'social', 'monitoring', 'security']
+const CATEGORY_ORDER = ['search', 'ai', 'seo', 'social', 'feed', 'monitoring', 'security']
 const CATEGORY_LABELS = {
   search: 'Suche',
   ai: 'KI',
   seo: 'SEO',
   social: 'Social',
+  feed: 'Feeds',
   monitoring: 'Monitoring',
   security: 'Security',
 }

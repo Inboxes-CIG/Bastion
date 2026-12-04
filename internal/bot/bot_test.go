@@ -23,6 +23,28 @@ func TestDetect(t *testing.T) {
 	}
 }
 
+func TestClassify(t *testing.T) {
+	cases := []struct {
+		ua    string
+		label string
+		bot   bool
+	}{
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36", "Chrome 157 · Windows", false},
+		{"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0", "Edge 140 · Windows", false},
+		{"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Gecko/20100101 Firefox/142.0", "Firefox 142 · macOS", false},
+		{"curl/8.5.0", "curl 8", false},
+		{"Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", "GPTBot (OpenAI)", true},
+		{"SomeUnknownBot/1.0", "SomeUnknownBot/1.0", true},
+		{"", "(unbekannt)", false},
+	}
+	for _, c := range cases {
+		got := Classify(c.ua)
+		if got.Label != c.label || got.IsBot != c.bot {
+			t.Fatalf("%q: got %+v, want label %q bot=%t", c.ua, got, c.label, c.bot)
+		}
+	}
+}
+
 func TestListAndIDs(t *testing.T) {
 	list := List()
 	if len(list) < 20 {

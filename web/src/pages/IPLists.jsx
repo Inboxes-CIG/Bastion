@@ -51,6 +51,7 @@ function ListCard({ title, subtitle, kind, entries, onAdd, onEdit, onDelete }) {
 }
 
 export default function IPLists() {
+  const [tab, setTab] = useState('lists')
   const [entries, setEntries] = useState(null)
   const [err, setErr] = useState('')
   const [modal, setModal] = useState(null)
@@ -114,6 +115,18 @@ export default function IPLists() {
 
   return (
     <div className="space-y-4 max-w-6xl">
+      <div className="flex flex-wrap gap-1 border-b border-slate-200">
+        <button type="button" onClick={() => setTab('lists')}
+          className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === 'lists' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+          {t('IP-Listen')}
+        </button>
+        <button type="button" onClick={() => setTab('external')}
+          className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px ${tab === 'external' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+          {t('Externe Blocklisten')}
+        </button>
+      </div>
+
+      {tab === 'lists' && (<>
       <Alert variant="info">
         <b>{t('Allowlist')}</b> {t('überspringt CrowdSec- und GeoIP-Sperren (z.B. für dein Büro/VPN), aber NICHT den per-Site Login.')}
         <b> {t('Blocklist')}</b> {t('sperrt IPs sofort und ohne Rückmeldung – hat Vorrang vor der Allowlist.')}
@@ -124,7 +137,9 @@ export default function IPLists() {
         <ListCard title={t('Allowlist (Whitelist)')} subtitle={t('Immer erlaubte IPs / CIDRs')} kind="allow" entries={allow} onAdd={openAdd} onEdit={openEdit} onDelete={del} />
         <ListCard title={t('Blocklist (Blacklist)')} subtitle={t('Immer gesperrte IPs / CIDRs')} kind="deny" entries={deny} onAdd={openAdd} onEdit={openEdit} onDelete={del} />
       </div>
+      </>)}
 
+      {tab === 'external' && (
       <Card title={t('Externe Blocklisten')} subtitle={t('Remote IP-/CIDR-Feeds, standardmäßig deaktiviert.')}>
         <Alert variant="info">
           <b>!!</b> {t('bedeutet: Lizenz- bzw. Kommerz-Hinweis beachten. Die Erklärung steht direkt bei der Liste.')}
@@ -161,6 +176,7 @@ export default function IPLists() {
           </div>
         )}
       </Card>
+      )}
 
       {modal && (
         <Modal open onClose={() => setModal(null)}

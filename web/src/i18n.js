@@ -690,6 +690,15 @@ const en = {
   'Top-IPs & Agents': 'Top IPs & agents',
   'IP': 'IP',
   'SEO': 'SEO',
+  'Top Agents': 'Top agents',
+  'Top Bots': 'Top bots',
+  'Browser und Werkzeuge ohne Bot-Erkennung': 'Browsers and tools not classified as bots',
+  'Bekannte Bots und unbekannte Bot-User-Agents': 'Known bots and unknown bot user agents',
+  'Agent/Bot-Filter': 'Agent/bot filter',
+  'Agent oder Bot suchen...': 'Search agent or bot...',
+  'Bot': 'Bot',
+  'Feeds': 'Feeds',
+  'Unbekannt': 'Unknown',
 }
 
 const LANGS_KEY = 'bastion_lang'

@@ -404,10 +404,10 @@ export default function SiteDetail() {
       {saved && <Alert variant="success">{t('Gespeichert.')}</Alert>}
 
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
-        <div className="flex gap-1 px-2 border-b border-slate-100 overflow-x-auto">
+        <div className="flex flex-wrap gap-1 px-2 border-b border-slate-100">
           {TABS.map(t => (
             <button key={t.id} onClick={()=>setTab(t.id)}
-              className={`px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 ${tab===t.id?'border-indigo-600 text-indigo-600':'border-transparent text-slate-500 hover:text-slate-700'}`}>
+              className={`px-3 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 ${tab===t.id?'border-indigo-600 text-indigo-600':'border-transparent text-slate-500 hover:text-slate-700'}`}>
               {t.label}
             </button>
           ))}

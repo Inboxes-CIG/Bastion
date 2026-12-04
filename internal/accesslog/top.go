@@ -21,10 +21,11 @@ type IPStat struct {
 }
 
 type AgentStat struct {
-	Label    string `json:"label"`
-	BotID    string `json:"bot_id,omitempty"`
-	Category string `json:"category,omitempty"`
-	Count    int64  `json:"count"`
+	Label    string    `json:"label"`
+	BotID    string    `json:"bot_id,omitempty"`
+	Category string    `json:"category,omitempty"`
+	Count    int64     `json:"count"`
+	LastSeen time.Time `json:"last_seen"`
 }
 
 type TopStats struct {
@@ -35,6 +36,7 @@ type TopStats struct {
 	BlockedIPs []IPStat    `json:"blocked_ips"`
 	AllowedIPs []IPStat    `json:"allowed_ips"`
 	Agents     []AgentStat `json:"agents"`
+	Bots       []AgentStat `json:"bots"`
 }
 
 type TopQuery struct {
@@ -54,12 +56,6 @@ type ipCounter struct {
 	count   int64
 	reasons map[string]int64
 	last    time.Time
-}
-
-type agentInfo struct {
-	label    string
-	botID    string
-	category string
 }
 
 // TopStatsSince aggregates the most frequent IPs and agents for the requested
@@ -84,7 +80,7 @@ func (l *Logger) TopStatsSince(q TopQuery) TopStats {
 	dir := l.dir
 	l.mu.Unlock()
 
-	res := TopStats{Since: q.Since, BlockedIPs: []IPStat{}, AllowedIPs: []IPStat{}, Agents: []AgentStat{}}
+	res := TopStats{Since: q.Since, BlockedIPs: []IPStat{}, AllowedIPs: []IPStat{}, Agents: []AgentStat{}, Bots: []AgentStat{}}
 	if dir == "" {
 		return res
 	}
@@ -93,7 +89,8 @@ func (l *Logger) TopStatsSince(q TopQuery) TopStats {
 	allowed := map[string]int64{}
 	lastSeen := map[string]time.Time{}
 	agents := map[string]*AgentStat{}
-	uaCache := map[string]agentInfo{}
+	bots := map[string]*AgentStat{}
+	uaCache := map[string]bot.AgentInfo{}
 	ipFilter := strings.ToLower(strings.TrimSpace(q.IPFilter))
 	agentFilter := strings.ToLower(strings.TrimSpace(q.AgentFilter))
 
@@ -155,15 +152,21 @@ func (l *Logger) TopStatsSince(q TopQuery) TopStats {
 				}
 			}
 
-			ai := cachedAgentLabel(e.UserAgent, uaCache)
-			label := ai.label
-			if agentFilter == "" || strings.Contains(strings.ToLower(label+" "+e.UserAgent), agentFilter) {
-				a := agents[label]
+			ai := cachedAgentInfo(e.UserAgent, uaCache)
+			if agentFilter == "" || strings.Contains(strings.ToLower(ai.Label), agentFilter) {
+				target := agents
+				if ai.IsBot {
+					target = bots
+				}
+				a := target[ai.Label]
 				if a == nil {
-					a = &AgentStat{Label: label, BotID: ai.botID, Category: ai.category}
-					agents[label] = a
+					a = &AgentStat{Label: ai.Label, BotID: ai.BotID, Category: ai.Category}
+					target[ai.Label] = a
 				}
 				a.Count++
+				if e.Time.After(a.LastSeen) {
+					a.LastSeen = e.Time
+				}
 			}
 		}
 		_ = fh.Close()
@@ -197,23 +200,27 @@ func (l *Logger) TopStatsSince(q TopQuery) TopStats {
 		allowedIPs = allowedIPs[:q.Limit]
 	}
 
-	agentList := make([]AgentStat, 0, len(agents))
-	for _, a := range agents {
-		agentList = append(agentList, *a)
-	}
-	sort.Slice(agentList, func(i, j int) bool {
-		if agentList[i].Count == agentList[j].Count {
-			return agentList[i].Label < agentList[j].Label
+	buildAgentList := func(src map[string]*AgentStat) []AgentStat {
+		out := make([]AgentStat, 0, len(src))
+		for _, a := range src {
+			out = append(out, *a)
 		}
-		return agentList[i].Count > agentList[j].Count
-	})
-	if len(agentList) > q.Limit {
-		agentList = agentList[:q.Limit]
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Count == out[j].Count {
+				return out[i].Label < out[j].Label
+			}
+			return out[i].Count > out[j].Count
+		})
+		if len(out) > q.Limit {
+			out = out[:q.Limit]
+		}
+		return out
 	}
 
 	res.BlockedIPs = blockedIPs
 	res.AllowedIPs = allowedIPs
-	res.Agents = agentList
+	res.Agents = buildAgentList(agents)
+	res.Bots = buildAgentList(bots)
 
 	l.topMu.Lock()
 	if l.topCache == nil || len(l.topCache) > 500 {
@@ -234,20 +241,11 @@ func topDomainAllowed(domains map[string]bool, e Entry) bool {
 	return domains[normalizeHost(e.Host)]
 }
 
-func cachedAgentLabel(ua string, cache map[string]agentInfo) agentInfo {
+func cachedAgentInfo(ua string, cache map[string]bot.AgentInfo) bot.AgentInfo {
 	if v, ok := cache[ua]; ok {
 		return v
 	}
-	info := agentInfo{label: "(unbekannt)"}
-	if b := bot.Detect(ua); b != nil {
-		info = agentInfo{label: b.Name, botID: b.ID, category: b.Category}
-	} else if strings.TrimSpace(ua) != "" {
-		label := strings.TrimSpace(ua)
-		if len(label) > 120 {
-			label = label[:120] + "…"
-		}
-		info.label = label
-	}
+	info := bot.Classify(ua)
 	cache[ua] = info
 	return info
 }

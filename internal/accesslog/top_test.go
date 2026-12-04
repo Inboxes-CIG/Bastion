@@ -42,8 +42,15 @@ func TestTopStatsSince(t *testing.T) {
 	for _, a := range res.Agents {
 		agents[a.Label] = a.Count
 	}
-	if agents["GPTBot (OpenAI)"] != 2 || agents[uaChrome] != 4 {
+	if agents["Chrome 157 · Windows"] != 4 {
 		t.Fatalf("agents: %+v", agents)
+	}
+	bots := map[string]int64{}
+	for _, b := range res.Bots {
+		bots[b.Label] = b.Count
+	}
+	if bots["GPTBot (OpenAI)"] != 2 {
+		t.Fatalf("bots: %+v", bots)
 	}
 
 	res = l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Domains: map[string]bool{"app.test": true}, IPFilter: "10.0.0.1", Limit: 10})
@@ -52,12 +59,15 @@ func TestTopStatsSince(t *testing.T) {
 	}
 
 	res = l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Domains: map[string]bool{"app.test": true}, AgentFilter: "gptbot", Limit: 10})
-	if len(res.Agents) != 1 || res.Agents[0].Label != "GPTBot (OpenAI)" || res.Agents[0].Count != 2 {
-		t.Fatalf("agent filter: %+v", res.Agents)
+	if len(res.Bots) != 1 || res.Bots[0].Label != "GPTBot (OpenAI)" || res.Bots[0].Count != 2 {
+		t.Fatalf("agent filter: %+v", res.Bots)
+	}
+	if len(res.Agents) != 0 {
+		t.Fatalf("agent filter leaked agents: %+v", res.Agents)
 	}
 
 	res = l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Domains: map[string]bool{"app.test": true}, Limit: 1})
-	if len(res.BlockedIPs) != 1 || len(res.AllowedIPs) != 1 || len(res.Agents) != 1 {
+	if len(res.BlockedIPs) != 1 || len(res.AllowedIPs) != 1 || len(res.Agents) != 1 || len(res.Bots) != 1 {
 		t.Fatalf("limit: %+v", res)
 	}
 }
