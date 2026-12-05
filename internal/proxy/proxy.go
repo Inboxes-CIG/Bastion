@@ -693,7 +693,29 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			site.BotMode, site.BotAllow, site.BotBlock, site.BotVerify, site.BotExempt,
 			tplBotMode, tplBotAllow, tplBotBlock, tplBotVerify, tplBotExempt,
 		)
-		if info := bot.Detect(r.UserAgent()); info != nil {
+		var tplCustomMode string
+		var tplCustom []db.CustomBot
+		if tmpl != nil {
+			tplCustomMode = tmpl.CustomBotsMode
+			tplCustom = tmpl.CustomBots
+		}
+		customBots := bot.EffectiveCustomBots(
+			loc.CustomBotsMode, loc.CustomBots,
+			site.CustomBotsMode, site.CustomBots,
+			tplCustomMode, tplCustom,
+		)
+		if custom := bot.MatchCustom(customBots, r.UserAgent()); custom != nil {
+			if custom.Action == "block" {
+				entry.Blocked = true
+				entry.BlockReason = "bot_block"
+				log.Printf("bot: block=custom rule=%q host=%s ip=%s", custom.Name, entry.Host, entry.ClientIP)
+				silentBlock(sw)
+				return
+			}
+			if policy.Exempt {
+				botExempted = true
+			}
+		} else if info := bot.Detect(r.UserAgent()); info != nil {
 			allowListed := bot.Contains(policy.Allow, info.ID)
 			blockReason := ""
 			switch policy.Mode {

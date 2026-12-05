@@ -114,6 +114,9 @@ type Logger struct {
 
 	topMu    sync.Mutex
 	topCache map[string]topCacheEntry
+
+	siteStatsMu    sync.Mutex
+	siteStatsCache map[string]siteStatsCacheEntry
 }
 
 func New(capacity int) *Logger {
@@ -638,11 +641,17 @@ func normalizeHost(h string) string {
 	return h
 }
 
+type siteStatsCacheEntry struct {
+	at    time.Time
+	stats map[string]SiteRangeStats
+}
+
 // SiteStatsSince aggregates log entries per canonical site domain since the
 // given time. hostToDomain maps every hostname (primary domain and alias
 // domains, lowercase) to the site's primary domain. Entries that were blocked
 // before the site lookup (blacklist, CrowdSec) carry no Domain and are
 // attributed via their Host header. A zero since means "everything retained".
+// Results are cached for 30 seconds.
 func (l *Logger) SiteStatsSince(since time.Time, hostToDomain map[string]string) map[string]SiteRangeStats {
 	out := map[string]SiteRangeStats{}
 	l.mu.Lock()
@@ -651,8 +660,27 @@ func (l *Logger) SiteStatsSince(since time.Time, hostToDomain map[string]string)
 	if dir == "" || len(hostToDomain) == 0 {
 		return out
 	}
+	key := siteStatsKey(since, hostToDomain)
+	l.siteStatsMu.Lock()
+	if l.siteStatsCache != nil {
+		if e, ok := l.siteStatsCache[key]; ok && time.Since(e.at) < 30*time.Second {
+			st := e.stats
+			l.siteStatsMu.Unlock()
+			return st
+		}
+	}
+	l.siteStatsMu.Unlock()
+
 	files, _ := l.Files()
 	for _, f := range files {
+		if !since.IsZero() {
+			name := strings.TrimSuffix(strings.TrimPrefix(f.Name, "access-"), ".jsonl")
+			if d, err := time.ParseInLocation("2006-01-02", name, time.Local); err == nil {
+				if d.AddDate(0, 0, 1).Before(since) {
+					continue
+				}
+			}
+		}
 		fh, err := os.Open(filepath.Join(dir, f.Name))
 		if err != nil {
 			continue
@@ -699,7 +727,22 @@ func (l *Logger) SiteStatsSince(since time.Time, hostToDomain map[string]string)
 		st.Allowed = st.Total - st.Blocked
 		out[d] = st
 	}
+	l.siteStatsMu.Lock()
+	if l.siteStatsCache == nil || len(l.siteStatsCache) > 50 {
+		l.siteStatsCache = map[string]siteStatsCacheEntry{}
+	}
+	l.siteStatsCache[key] = siteStatsCacheEntry{at: time.Now(), stats: out}
+	l.siteStatsMu.Unlock()
 	return out
+}
+
+func siteStatsKey(since time.Time, hostToDomain map[string]string) string {
+	keys := make([]string, 0, len(hostToDomain))
+	for k := range hostToDomain {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return fmt.Sprintf("%d|%s", since.Unix()/60, strings.Join(keys, ","))
 }
 
 // StatsFor aggregates persisted log entries since the given time (max 30s cache).

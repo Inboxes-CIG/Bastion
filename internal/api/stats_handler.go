@@ -109,11 +109,23 @@ func (h *StatsHandler) SiteStats(c *gin.Context) {
 		since = now.Add(-24 * time.Hour)
 	}
 
+	page := 1
+	if n, err := strconv.Atoi(c.DefaultQuery("page", "1")); err == nil && n > 0 {
+		page = n
+	}
+	limit := 10
+	if n, err := strconv.Atoi(c.DefaultQuery("limit", "10")); err == nil && n > 0 {
+		limit = n
+	}
+	if limit > 50 {
+		limit = 50
+	}
+
 	q := h.DB.Model(&db.Site{}).Select("id, domain, tenant_id, extra_domains")
 	if !isSuperadmin(c) {
 		cl := auth.ClaimsFromContext(c)
 		if cl == nil || cl.TenantID == nil {
-			OK(c, gin.H{"range": rng, "sites": []interface{}{}})
+			OK(c, gin.H{"range": rng, "page": 1, "page_size": limit, "total": 0, "total_pages": 0, "sites": []interface{}{}})
 			return
 		}
 		q = q.Where("tenant_id = ?", *cl.TenantID)
@@ -135,6 +147,29 @@ func (h *StatsHandler) SiteStats(c *gin.Context) {
 		stats = h.Log.SiteStatsSince(since, hostToDomain)
 	}
 
+	needle := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	filtered := make([]db.Site, 0, len(sites))
+	for _, s := range sites {
+		if needle == "" {
+			filtered = append(filtered, s)
+			continue
+		}
+		if strings.Contains(strings.ToLower(s.Domain), needle) {
+			filtered = append(filtered, s)
+			continue
+		}
+		match := false
+		for _, d := range s.ExtraDomains {
+			if strings.Contains(strings.ToLower(d), needle) {
+				match = true
+				break
+			}
+		}
+		if match {
+			filtered = append(filtered, s)
+		}
+	}
+
 	type siteResp struct {
 		ID           string           `json:"id"`
 		Domain       string           `json:"domain"`
@@ -147,8 +182,8 @@ func (h *StatsHandler) SiteStats(c *gin.Context) {
 		ByStatus     map[string]int64 `json:"by_status"`
 		ByReason     map[string]int64 `json:"by_reason"`
 	}
-	out := make([]siteResp, 0, len(sites))
-	for _, s := range sites {
+	out := make([]siteResp, 0, len(filtered))
+	for _, s := range filtered {
 		st := stats[s.Domain]
 		if st.ByStatus == nil {
 			st.ByStatus = map[string]int64{}
@@ -179,7 +214,31 @@ func (h *StatsHandler) SiteStats(c *gin.Context) {
 		}
 		return out[i].Total > out[j].Total
 	})
-	resp := gin.H{"range": rng, "sites": out}
+
+	total := len(out)
+	totalPages := 0
+	if total > 0 {
+		totalPages = (total + limit - 1) / limit
+		if page > totalPages {
+			page = totalPages
+		}
+	} else {
+		page = 1
+	}
+	start := (page - 1) * limit
+	if start > total {
+		start = total
+	}
+	end := start + limit
+	if end > total {
+		end = total
+	}
+	pageSites := out[start:end]
+
+	resp := gin.H{
+		"range": rng, "page": page, "page_size": limit,
+		"total": total, "total_pages": totalPages, "sites": pageSites,
+	}
 	if since.IsZero() {
 		resp["since"] = nil
 	} else {

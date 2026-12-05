@@ -30,6 +30,7 @@ function emptyForm() {
     cache_force: null, cache_allow_cookie: null, auth_enabled: null, waf_mode: null,
     methods_mode: 'inherit', allowed_methods: [], redirects: [],
     bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null,
+    custom_bots_mode: 'inherit', custom_bots: [],
     maintenance_enabled: false, maintenance_page: '', maintenance_retry_after: 3600,
     custom_filters: null, custom_headers: null,
   }
@@ -46,6 +47,7 @@ function emptyLocation() {
     http3_enabled: null,
     methods_mode: 'inherit', allowed_methods: [], redirects: null,
     bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null,
+    custom_bots_mode: 'inherit', custom_bots: [],
   }
 }
 
@@ -177,6 +179,7 @@ export default function SiteDetail() {
       cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled, waf_mode: s.waf_mode,
       methods_mode: s.methods_mode || 'inherit', allowed_methods: s.allowed_methods || [], redirects: s.redirects || [],
       bot_mode: s.bot_mode || 'inherit', bot_allow: s.bot_allow || [], bot_block: s.bot_block || [], bot_verify: s.bot_verify ?? null, bot_exempt: s.bot_exempt ?? null,
+      custom_bots_mode: s.custom_bots_mode || 'inherit', custom_bots: s.custom_bots || [],
       maintenance_enabled: !!s.maintenance_enabled, maintenance_page: s.maintenance_page || '', maintenance_retry_after: s.maintenance_retry_after || 3600,
       custom_filters: s.custom_filters ?? null, custom_headers: s.custom_headers ?? null,
     })
@@ -303,6 +306,8 @@ export default function SiteDetail() {
         bot_block: locForm.bot_block || [],
         bot_verify: locForm.bot_verify,
         bot_exempt: locForm.bot_exempt,
+        custom_bots_mode: locForm.custom_bots_mode || 'inherit',
+        custom_bots: locForm.custom_bots || [],
         redirects: locForm.redirects,
       }
       if (locForm.id) await api('/sites/'+id+'/locations/'+locForm.id, { method:'PUT', body: JSON.stringify(payload) })
@@ -321,6 +326,8 @@ export default function SiteDetail() {
   const siteBotBlock = (form.bot_mode && form.bot_mode !== 'inherit') ? (form.bot_block || []) : (tmpl?.bot_block || [])
   const siteBotVerify = form.bot_verify ?? tmpl?.bot_verify ?? true
   const siteBotExempt = form.bot_exempt ?? tmpl?.bot_exempt ?? true
+  const siteCustomBotsMode = (form.custom_bots_mode && form.custom_bots_mode !== 'inherit') ? form.custom_bots_mode : (tmpl?.custom_bots_mode || 'own')
+  const siteCustomBots = (form.custom_bots_mode && form.custom_bots_mode !== 'inherit') ? (form.custom_bots || []) : (tmpl?.custom_bots || [])
 
   const save = async () => {
     setErr(''); setSaving(true)
@@ -778,7 +785,14 @@ export default function SiteDetail() {
               verify={form.bot_verify ?? tmpl?.bot_verify ?? true}
               exempt={form.bot_exempt ?? tmpl?.bot_exempt ?? true}
               inherited={{ mode: tmpl?.bot_mode || 'off', allow: tmpl?.bot_allow || [], block: tmpl?.bot_block || [] }}
-              onChange={({ mode, allow, block, verify, exempt }) => setForm({ ...form, bot_mode: mode, bot_allow: allow, bot_block: block, bot_verify: verify, bot_exempt: exempt })}
+              customBotsMode={form.custom_bots_mode}
+              customBots={form.custom_bots}
+              inheritedCustomBots={tmpl?.custom_bots || []}
+              onChange={({ mode, allow, block, verify, exempt, customBotsMode, customBots }) => setForm({
+                ...form, bot_mode: mode, bot_allow: allow, bot_block: block,
+                bot_verify: verify, bot_exempt: exempt,
+                custom_bots_mode: customBotsMode, custom_bots: customBots,
+              })}
             />
           )}
 
@@ -910,7 +924,14 @@ export default function SiteDetail() {
                   verify={locForm.bot_verify ?? siteBotVerify}
                   exempt={locForm.bot_exempt ?? siteBotExempt}
                   inherited={{ mode: siteBotMode, allow: siteBotAllow, block: siteBotBlock }}
-                  onChange={({ mode, allow, block, verify, exempt }) => setLocForm({ ...locForm, bot_mode: mode, bot_allow: allow, bot_block: block, bot_verify: verify, bot_exempt: exempt })}
+                  customBotsMode={locForm.custom_bots_mode}
+                  customBots={locForm.custom_bots}
+                  inheritedCustomBots={siteCustomBots}
+                  onChange={({ mode, allow, block, verify, exempt, customBotsMode, customBots }) => setLocForm({
+                    ...locForm, bot_mode: mode, bot_allow: allow, bot_block: block,
+                    bot_verify: verify, bot_exempt: exempt,
+                    custom_bots_mode: customBotsMode, custom_bots: customBots,
+                  })}
                 />
               </div>
             </div>

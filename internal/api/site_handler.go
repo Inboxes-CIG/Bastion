@@ -70,6 +70,8 @@ type siteRequest struct {
 	BotBlock           []string           `json:"bot_block"`
 	BotVerify          *bool              `json:"bot_verify"`
 	BotExempt          *bool              `json:"bot_exempt"`
+	CustomBotsMode     string             `json:"custom_bots_mode"`
+	CustomBots         []db.CustomBot     `json:"custom_bots"`
 	Redirects          *[]db.RedirectRule `json:"redirects"`
 	MaintenanceEnabled *bool              `json:"maintenance_enabled"`
 	MaintenancePage    *string            `json:"maintenance_page"`
@@ -101,6 +103,11 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		return
 	}
 	botMode, botAllow, botBlock, err := normalizeBotPolicy(req.BotMode, req.BotAllow, req.BotBlock, true)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	customBotsMode, customBots, err := normalizeCustomBots(req.CustomBotsMode, req.CustomBots, true)
 	if err != nil {
 		BadRequest(c, err.Error())
 		return
@@ -189,6 +196,8 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		BotBlock:                   botBlock,
 		BotVerify:                  req.BotVerify,
 		BotExempt:                  req.BotExempt,
+		CustomBotsMode:             customBotsMode,
+		CustomBots:                 customBots,
 		Redirects:                  redirects,
 		MaintenanceEnabled:         maintenanceEnabled,
 		MaintenancePage:            maintenancePage,
@@ -369,6 +378,15 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	}
 	if req.BotExempt != nil {
 		site.BotExempt = req.BotExempt
+	}
+	if req.CustomBotsMode != "" || req.CustomBots != nil {
+		mode, rules, err := normalizeCustomBots(req.CustomBotsMode, req.CustomBots, true)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		site.CustomBotsMode = mode
+		site.CustomBots = rules
 	}
 	if req.Redirects != nil {
 		rules, err := traffic.ValidateRedirects(*req.Redirects)

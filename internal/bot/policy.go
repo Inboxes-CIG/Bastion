@@ -3,6 +3,8 @@ package bot
 import (
 	"fmt"
 	"strings"
+
+	"github.com/inboxes-cig/bastion/internal/db"
 )
 
 type Effective struct {
@@ -88,4 +90,38 @@ func EffectivePolicy(
 		out.Exempt = *tmplExempt
 	}
 	return out
+}
+
+// EffectiveCustomBots resolves the custom bot rule list from location, site
+// and template. "own" replaces the parent list; "inherit" keeps it.
+func EffectiveCustomBots(
+	locMode string, loc []db.CustomBot,
+	siteMode string, site []db.CustomBot,
+	tmplMode string, tmpl []db.CustomBot,
+) []db.CustomBot {
+	if strings.EqualFold(strings.TrimSpace(locMode), "own") {
+		return loc
+	}
+	if strings.EqualFold(strings.TrimSpace(siteMode), "own") {
+		return site
+	}
+	return tmpl
+}
+
+// MatchCustom returns the first enabled custom rule whose Match substring is
+// contained in the user agent.
+func MatchCustom(rules []db.CustomBot, ua string) *db.CustomBot {
+	if ua == "" {
+		return nil
+	}
+	lower := strings.ToLower(ua)
+	for i := range rules {
+		if !rules[i].Enabled || strings.TrimSpace(rules[i].Match) == "" {
+			continue
+		}
+		if strings.Contains(lower, strings.ToLower(strings.TrimSpace(rules[i].Match))) {
+			return &rules[i]
+		}
+	}
+	return nil
 }

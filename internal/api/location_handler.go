@@ -48,6 +48,8 @@ type locationRequest struct {
 	BotBlock                   []string           `json:"bot_block"`
 	BotVerify                  *bool              `json:"bot_verify"`
 	BotExempt                  *bool              `json:"bot_exempt"`
+	CustomBotsMode             string             `json:"custom_bots_mode"`
+	CustomBots                 []db.CustomBot     `json:"custom_bots"`
 	Redirects                  *[]db.RedirectRule `json:"redirects"`
 	CustomFilters              *[]db.CustomFilter `json:"custom_filters"`
 	AuthUsersMode              string             `json:"auth_users_mode"`
@@ -148,6 +150,11 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
+	customBotsMode, customBots, err := normalizeCustomBots(req.CustomBotsMode, req.CustomBots, true)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
 	var redirects []db.RedirectRule
 	if req.Redirects != nil {
 		redirects, err = traffic.ValidateRedirects(*req.Redirects)
@@ -212,6 +219,8 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		BotBlock:                   botBlock,
 		BotVerify:                  req.BotVerify,
 		BotExempt:                  req.BotExempt,
+		CustomBotsMode:             customBotsMode,
+		CustomBots:                 customBots,
 		Redirects:                  redirects,
 		CustomFilters:              filterList(req.CustomFilters),
 		AuthUsersMode:              authUsersMode,
@@ -339,6 +348,15 @@ func (h *LocationHandler) Update(c *gin.Context) {
 	}
 	if req.BotExempt != nil {
 		loc.BotExempt = req.BotExempt
+	}
+	if req.CustomBotsMode != "" || req.CustomBots != nil {
+		mode, rules, err := normalizeCustomBots(req.CustomBotsMode, req.CustomBots, true)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		loc.CustomBotsMode = mode
+		loc.CustomBots = rules
 	}
 	if req.Redirects != nil {
 		rules, err := traffic.ValidateRedirects(*req.Redirects)

@@ -83,6 +83,8 @@ type templateRequest struct {
 	BotBlock                   []string           `json:"bot_block"`
 	BotVerify                  *bool              `json:"bot_verify"`
 	BotExempt                  *bool              `json:"bot_exempt"`
+	CustomBotsMode             string             `json:"custom_bots_mode"`
+	CustomBots                 []db.CustomBot     `json:"custom_bots"`
 	CustomHeaders              map[string]string  `json:"custom_headers"`
 	CustomFilters              *[]db.CustomFilter `json:"custom_filters"`
 }
@@ -110,6 +112,11 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		return
 	}
 	botMode, botAllow, botBlock, err := normalizeBotPolicy(req.BotMode, req.BotAllow, req.BotBlock, false)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	customBotsMode, customBots, err := normalizeCustomBots(req.CustomBotsMode, req.CustomBots, false)
 	if err != nil {
 		BadRequest(c, err.Error())
 		return
@@ -180,6 +187,8 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		BotBlock:                   botBlock,
 		BotVerify:                  req.BotVerify,
 		BotExempt:                  req.BotExempt,
+		CustomBotsMode:             customBotsMode,
+		CustomBots:                 customBots,
 		CustomHeaders:              customHeaders,
 		CustomFilters:              filterList(req.CustomFilters),
 	}
@@ -287,6 +296,15 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 	}
 	if req.BotExempt != nil {
 		t.BotExempt = req.BotExempt
+	}
+	if req.CustomBotsMode != "" || req.CustomBots != nil {
+		mode, rules, err := normalizeCustomBots(req.CustomBotsMode, req.CustomBots, false)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		t.CustomBotsMode = mode
+		t.CustomBots = rules
 	}
 	t.CustomHeaders = customHeaders
 	t.CustomFilters = filterList(req.CustomFilters)

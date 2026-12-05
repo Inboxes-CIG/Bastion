@@ -699,6 +699,22 @@ const en = {
   'Bot': 'Bot',
   'Feeds': 'Feeds',
   'Unbekannt': 'Unknown',
+  'Seite': 'Page',
+  'Zurück': 'Back',
+  'Weiter': 'Next',
+  'Gesamt = gesamter Aufbewahrungszeitraum der Logs. Maximal 10 Sites pro Seite.': 'Total = full log retention period. At most 10 sites per page.',
+  'Benutzerdefinierte Filter ersetzen die Filter des Templates, sobald eigene Regeln gesetzt sind. Die globale Allowlist hat weiterhin Vorrang.': 'Custom filters replace the template filters as soon as own rules are set. The global allowlist still takes precedence.',
+  'Eigene Bots': 'Custom bots',
+  'Match ist eine case-insensitive Teilzeichenkette des User-Agents.': 'Match is a case-insensitive substring of the user agent.',
+  'Bot-Regeln erben': 'Inherit bot rules',
+  'Es gelten die Bot-Regeln der Site bzw. des Templates.': 'The site or template bot rules apply.',
+  'Eigene Bot-Regeln verwenden': 'Use custom bot rules',
+  'Aktion': 'Action',
+  'Erlauben': 'Allow',
+  'Match (User-Agent enthält)': 'Match (user agent contains)',
+  'z. B. Mein Bot': 'e.g. My bot',
+  'Bot hinzufügen': 'Add bot',
+  'Keine eigenen Bots.': 'No custom bots.',
 }
 
 const LANGS_KEY = 'bastion_lang'

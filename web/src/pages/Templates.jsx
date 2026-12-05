@@ -7,7 +7,7 @@ import MethodsEditor from '../components/MethodsEditor.jsx'
 import BotEditor from '../components/BotEditor.jsx'
 import { t } from '../i18n.js'
 
-const empty = { name:'', description:'', tenant_id:'', upstream_url:'', upstream_host:'', upstream_sni_from_host:false, waf_mode:'off', custom_filters:[], upstream_insecure_skip_verify:false, geoip_enabled:false, geoip_mode:'allow', geoip_countries:[], http2_enabled:true, http3_enabled:false, force_https:true, hsts_enabled:true, hsts_max_age:31536000, websocket_enabled:false, compression_enabled:true, rate_limit_rps:0, rate_limit_burst:0, max_body_size_mb:0, cache_enabled:true, cache_ttl:60, cache_max_object_kb:256, cache_force:false, cache_allow_cookie:false, auth_enabled:false, methods_mode:'all', allowed_methods:[], bot_mode:'off', bot_allow:[], bot_block:[], bot_verify:true, bot_exempt:true, custom_headers:{} }
+const empty = { name:'', description:'', tenant_id:'', upstream_url:'', upstream_host:'', upstream_sni_from_host:false, waf_mode:'off', custom_filters:[], upstream_insecure_skip_verify:false, geoip_enabled:false, geoip_mode:'allow', geoip_countries:[], http2_enabled:true, http3_enabled:false, force_https:true, hsts_enabled:true, hsts_max_age:31536000, websocket_enabled:false, compression_enabled:true, rate_limit_rps:0, rate_limit_burst:0, max_body_size_mb:0, cache_enabled:true, cache_ttl:60, cache_max_object_kb:256, cache_force:false, cache_allow_cookie:false, auth_enabled:false, methods_mode:'all', allowed_methods:[], bot_mode:'off', bot_allow:[], bot_block:[], bot_verify:true, bot_exempt:true, custom_bots_mode:'own', custom_bots:[], custom_headers:{} }
 
 const TABS = [
   { id: 'general', label: t('Allgemein') },
@@ -16,6 +16,8 @@ const TABS = [
   { id: 'geoip', label: t('GeoIP') },
   { id: 'cache', label: t('Cache') },
   { id: 'security', label: t('Sicherheit') },
+  { id: 'filters', label: t('Filter') },
+  { id: 'bots', label: t('Bots') },
   { id: 'advanced', label: t('Erweitert') },
 ]
 
@@ -50,7 +52,7 @@ export default function Templates() {
       compression_enabled:tpl.compression_enabled??true, rate_limit_rps:tpl.rate_limit_rps??0,
       rate_limit_burst:tpl.rate_limit_burst??0, max_body_size_mb:tpl.max_body_size_mb??0, cache_enabled:tpl.cache_enabled, cache_ttl:tpl.cache_ttl, cache_max_object_kb:tpl.cache_max_object_kb, cache_force:tpl.cache_force??false, cache_allow_cookie:tpl.cache_allow_cookie??false, auth_enabled:tpl.auth_enabled??false,
       methods_mode:tpl.methods_mode||'all', allowed_methods:tpl.allowed_methods||[],
-      bot_mode:tpl.bot_mode||'off', bot_allow:tpl.bot_allow||[], bot_block:tpl.bot_block||[], bot_verify:tpl.bot_verify??true, bot_exempt:tpl.bot_exempt??true,
+      bot_mode:tpl.bot_mode||'off', bot_allow:tpl.bot_allow||[], bot_block:tpl.bot_block||[], bot_verify:tpl.bot_verify??true, bot_exempt:tpl.bot_exempt??true, custom_bots_mode:tpl.custom_bots_mode||'own', custom_bots:tpl.custom_bots||[],
       custom_headers:tpl.custom_headers||{},
     })
     setCustomHeadersText(JSON.stringify(tpl.custom_headers || {}, null, 2))
@@ -205,24 +207,34 @@ export default function Templates() {
                 <option value="block">{t('Blockieren')}</option>
               </Select>
             </Field>
-            <div>
-              <div className="text-sm font-semibold text-slate-800 mb-2">{t('Benutzerdefinierte Filter')}</div>
-              <FilterEditor rules={form.custom_filters} onChange={v=>setForm({...form,custom_filters:v})} />
-            </div>
             <Toggle checked={form.auth_enabled===true} onChange={v=>setForm({...form,auth_enabled:v})} label={t('Auth (Basic)')} />
-            <div className="pt-4 border-t border-slate-100">
-              <BotEditor
-                bots={bots}
-                mode={form.bot_mode}
-                allow={form.bot_allow}
-                block={form.bot_block}
-                verify={form.bot_verify}
-                exempt={form.bot_exempt}
-                allowInherit={false}
-                onChange={({ mode, allow, block, verify, exempt }) => setForm({ ...form, bot_mode: mode, bot_allow: allow, bot_block: block, bot_verify: verify, bot_exempt: exempt })}
-              />
-            </div>
           </div>
+        )}
+
+        {tab === 'filters' && (
+          <div className="space-y-4">
+            <Alert variant="info">{t('Benutzerdefinierte Filter ersetzen die Filter des Templates, sobald eigene Regeln gesetzt sind. Die globale Allowlist hat weiterhin Vorrang.')}</Alert>
+            <FilterEditor rules={form.custom_filters} onChange={v=>setForm({...form,custom_filters:v})} />
+          </div>
+        )}
+
+        {tab === 'bots' && (
+          <BotEditor
+            bots={bots}
+            mode={form.bot_mode}
+            allow={form.bot_allow}
+            block={form.bot_block}
+            verify={form.bot_verify}
+            exempt={form.bot_exempt}
+            customBotsMode={form.custom_bots_mode}
+            customBots={form.custom_bots}
+            allowInherit={false}
+            onChange={({ mode, allow, block, verify, exempt, customBotsMode, customBots }) => setForm({
+              ...form, bot_mode: mode, bot_allow: allow, bot_block: block,
+              bot_verify: verify, bot_exempt: exempt,
+              custom_bots_mode: customBotsMode, custom_bots: customBots,
+            })}
+          />
         )}
 
         {tab === 'advanced' && (

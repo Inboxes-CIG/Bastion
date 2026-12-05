@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Input, Select, Toggle, Field, Alert, Badge } from './UI.jsx'
+import { Input, Select, Toggle, Field, Alert, Badge, Button } from './UI.jsx'
+import Icon from './Icon.jsx'
 import { t } from '../i18n.js'
 
 const CATEGORY_ORDER = ['search', 'ai', 'seo', 'social', 'feed', 'monitoring', 'security']
@@ -59,15 +60,72 @@ function BotPicker({ bots, selected, onChange, label }) {
   )
 }
 
-export default function BotEditor({ bots, mode, allow, block, verify, exempt, onChange, allowInherit = true, inherited }) {
+function CustomBotRules({ rules, onChange }) {
+  const list = rules || []
+  const update = (idx, next) => onChange(list.map((r, i) => i === idx ? next : r))
+  const remove = (idx) => onChange(list.filter((_, i) => i !== idx))
+  return (
+    <div className="space-y-2">
+      {list.length === 0 && <div className="text-sm text-slate-400">{t('Keine eigenen Bots.')}</div>}
+      {list.map((r, i) => (
+        <div key={i} className="rounded-lg border border-slate-200 p-3 space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="text-xs text-slate-500">
+              {t('Name')}
+              <Input value={r.name || ''} onChange={e => update(i, { ...r, name: e.target.value })} className="mt-1" placeholder={t('z. B. Mein Bot')} />
+            </label>
+            <label className="text-xs text-slate-500">
+              {t('Aktion')}
+              <Select value={r.action || 'allow'} onChange={e => update(i, { ...r, action: e.target.value })} className="mt-1">
+                <option value="allow">{t('Erlauben')}</option>
+                <option value="block">{t('Blockieren')}</option>
+              </Select>
+            </label>
+          </div>
+          <label className="text-xs text-slate-500 block">
+            {t('Match (User-Agent enthält)')}
+            <Input value={r.match || ''} onChange={e => update(i, { ...r, match: e.target.value })} className="mt-1" placeholder="MeinBot/1.0" />
+          </label>
+          <div className="flex items-center justify-between">
+            <Toggle checked={!!r.enabled} onChange={v => update(i, { ...r, enabled: v })} label={r.enabled ? t('an') : t('aus')} />
+            <button type="button" onClick={() => remove(i)} className="p-1.5 text-slate-400 hover:text-red-600" title={t('Regel löschen')}>
+              <Icon name="trash" className="w-4 h-4" stroke />
+            </button>
+          </div>
+        </div>
+      ))}
+      <Button variant="secondary" onClick={() => onChange([...list, { name: '', match: '', action: 'allow', enabled: true }])}>
+        <Icon name="plus" className="w-4 h-4" stroke /> {t('Bot hinzufügen')}
+      </Button>
+    </div>
+  )
+}
+
+export default function BotEditor({
+  bots, mode, allow, block, verify, exempt, onChange,
+  allowInherit = true, inherited,
+  customBotsMode, customBots, inheritedCustomBots,
+}) {
   const current = mode || (allowInherit ? 'inherit' : 'off')
   const selectedAllow = allow || []
   const selectedBlock = block || []
-  const setMode = (v) => onChange({ mode: v, allow: selectedAllow, block: selectedBlock, verify: verify !== false, exempt: exempt !== false })
-  const setAllow = (v) => onChange({ mode: current, allow: v, block: selectedBlock, verify: verify !== false, exempt: exempt !== false })
-  const setBlock = (v) => onChange({ mode: current, allow: selectedAllow, block: v, verify: verify !== false, exempt: exempt !== false })
-  const setVerify = (v) => onChange({ mode: current, allow: selectedAllow, block: selectedBlock, verify: v, exempt: exempt !== false })
-  const setExempt = (v) => onChange({ mode: current, allow: selectedAllow, block: selectedBlock, verify: verify !== false, exempt: v })
+  const customMode = customBotsMode || (allowInherit ? 'inherit' : 'own')
+  const customList = customBots || []
+
+  const emit = (patch) => onChange({
+    mode: current, allow: selectedAllow, block: selectedBlock,
+    verify: verify !== false, exempt: exempt !== false,
+    customBotsMode: customMode, customBots: customList,
+    ...patch,
+  })
+
+  const setMode = (v) => emit({ mode: v })
+  const setAllow = (v) => emit({ allow: v })
+  const setBlock = (v) => emit({ block: v })
+  const setVerify = (v) => emit({ verify: v })
+  const setExempt = (v) => emit({ exempt: v })
+  const setCustomMode = (v) => emit({ customBotsMode: v })
+  const setCustomBots = (v) => emit({ customBots: v })
 
   return (
     <div className="space-y-4">
@@ -94,6 +152,37 @@ export default function BotEditor({ bots, mode, allow, block, verify, exempt, on
       {current === 'blocklist' && (
         <BotPicker bots={bots} selected={selectedBlock} onChange={setBlock} label={t('Blockierte Bots')} />
       )}
+
+      <div className="pt-3 border-t border-slate-100">
+        <div className="flex items-center justify-between mb-1">
+          <div>
+            <div className="text-sm font-semibold text-slate-800">{t('Eigene Bots')}</div>
+            <div className="text-xs text-slate-500">{t('Match ist eine case-insensitive Teilzeichenkette des User-Agents.')}</div>
+          </div>
+          {allowInherit && customMode === 'own' && (
+            <Button variant="secondary" onClick={() => setCustomMode('inherit')}>{t('Bot-Regeln erben')}</Button>
+          )}
+        </div>
+        {allowInherit && customMode === 'inherit' ? (
+          <div className="space-y-2">
+            <div className="text-sm text-slate-600">{t('Es gelten die Bot-Regeln der Site bzw. des Templates.')}</div>
+            {(inheritedCustomBots || []).length === 0 ? (
+              <div className="text-sm text-slate-400">{t('Keine eigenen Bots.')}</div>
+            ) : (
+              <div className="space-y-1 text-xs text-slate-500">
+                {(inheritedCustomBots || []).map((r, i) => (
+                  <div key={i} className="font-mono">{r.name || r.match} · {r.match} · {r.action === 'block' ? t('Blockieren') : t('Erlauben')}</div>
+                ))}
+              </div>
+            )}
+            <Button variant="secondary" onClick={() => emit({ customBotsMode: 'own', customBots: (inheritedCustomBots || []).map(r => ({ ...r })) })}>
+              {t('Eigene Bot-Regeln verwenden')}
+            </Button>
+          </div>
+        ) : (
+          <CustomBotRules rules={customList} onChange={setCustomBots} />
+        )}
+      </div>
 
       <div className="flex flex-wrap gap-6">
         <Toggle checked={verify !== false} onChange={setVerify} label={t('rDNS-Verifikation')} />
