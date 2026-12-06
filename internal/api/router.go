@@ -15,6 +15,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/certnotify"
+	"github.com/inboxes-cig/bastion/internal/clientip"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/extblocklist"
 	"github.com/inboxes-cig/bastion/internal/geoip"
@@ -46,6 +47,7 @@ type Deps struct {
 	Settings             *settings.Store
 	Notifier             *certnotify.Service
 	AutoBan              *autoban.Detector
+	Trusted              *clientip.Trusted
 }
 
 func securityHeaders() gin.HandlerFunc {
@@ -116,8 +118,8 @@ func NewRouter(d Deps) *gin.Engine {
 	versionH := &VersionHandler{CachePath: "/var/lib/bastion/version_cache.json"}
 	accessH := &SiteAccessHandler{DB: d.DB, Access: d.Access}
 	adminH := &AdminHandler{DB: d.DB, AdminHosts: d.AdminHosts}
-	adminSecH := &AdminSecurityHandler{DB: d.DB, Access: d.AdminAccess, GeoIP: d.GeoIP}
-	apiKeyH := &APIKeyHandler{DB: d.DB, Keys: d.APIKeys}
+	adminSecH := &AdminSecurityHandler{DB: d.DB, Access: d.AdminAccess, GeoIP: d.GeoIP, Trusted: d.Trusted}
+	apiKeyH := &APIKeyHandler{DB: d.DB, Keys: d.APIKeys, Trusted: d.Trusted}
 	iplH := &IPListHandler{DB: d.DB, IPs: d.IPList}
 	extH := &ExternalBlocklistHandler{DB: d.DB, Manager: d.External}
 	cacheH := &CacheHandler{DB: d.DB, Cache: d.Cache}
@@ -131,7 +133,7 @@ func NewRouter(d Deps) *gin.Engine {
 		v1.POST("/auth/login/mfa", authH.MFALogin)
 
 		protected := v1.Group("")
-		protected.Use(apiKeyAuthMiddleware(d.JWTSecret, d.APIKeys))
+		protected.Use(apiKeyAuthMiddleware(d.JWTSecret, d.APIKeys, d.Trusted))
 		protected.Use(PasswordChangeGuard(d.DB))
 		{
 			protected.GET("/auth/me", authH.Me)

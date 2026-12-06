@@ -10,14 +10,16 @@ import (
 	"github.com/inboxes-cig/bastion/internal/apikeys"
 	"github.com/inboxes-cig/bastion/internal/audit"
 	"github.com/inboxes-cig/bastion/internal/auth"
+	"github.com/inboxes-cig/bastion/internal/clientip"
 	"github.com/inboxes-cig/bastion/internal/db"
 	"github.com/inboxes-cig/bastion/internal/iplist"
 	"gorm.io/gorm"
 )
 
 type APIKeyHandler struct {
-	DB   *gorm.DB
-	Keys *apikeys.Service
+	DB      *gorm.DB
+	Keys    *apikeys.Service
+	Trusted *clientip.Trusted
 }
 
 type apiKeyRequest struct {
@@ -172,7 +174,7 @@ func (h *APIKeyHandler) ListIPRules(c *gin.Context) {
 		InternalError(c, err.Error())
 		return
 	}
-	OK(c, gin.H{"rules": rules, "current_ip": clientIPFromProxy(c)})
+	OK(c, gin.H{"rules": rules, "current_ip": clientIPFromProxy(c, h.Trusted)})
 }
 
 func (h *APIKeyHandler) CreateIPRule(c *gin.Context) {

@@ -5,9 +5,9 @@ import (
 	"net"
 	"sync"
 
+	"github.com/inboxes-cig/bastion/internal/db"
 	"github.com/oschwald/geoip2-golang"
 	"gorm.io/gorm"
-	"github.com/inboxes-cig/bastion/internal/db"
 )
 
 type Lookup struct {
@@ -32,6 +32,13 @@ func (l *Lookup) Load() error {
 	l.db = reader
 	l.mu.Unlock()
 	return nil
+}
+
+// Loaded reports whether a GeoIP database is currently open.
+func (l *Lookup) Loaded() bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.db != nil
 }
 
 func (l *Lookup) CountryCode(ipStr string) (string, error) {

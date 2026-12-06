@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/inboxes-cig/bastion/internal/db"
+	"github.com/inboxes-cig/bastion/internal/netguard"
 	"github.com/inboxes-cig/bastion/internal/version"
 	"gorm.io/gorm"
 )
@@ -223,6 +224,11 @@ func (m *Manager) Refresh(slug string) error {
 }
 
 func (m *Manager) fetch(url string) (*Matcher, error) {
+	// Feed URLs are presets today, but defend against future custom URLs
+	// pointing at private or local targets (SSRF).
+	if err := netguard.CheckLive(url, false, nil); err != nil {
+		return nil, fmt.Errorf("blocklist URL rejected: %w", err)
+	}
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err

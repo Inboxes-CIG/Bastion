@@ -16,6 +16,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/certnotify"
+	"github.com/inboxes-cig/bastion/internal/clientip"
 	"github.com/inboxes-cig/bastion/internal/config"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/db"
@@ -39,6 +40,13 @@ func main() {
 	}
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("config validate: %v", err)
+	}
+	trustedProxies, err := clientip.Parse(cfg.Server.TrustedProxies)
+	if err != nil {
+		log.Fatalf("trusted proxies: %v", err)
+	}
+	if len(cfg.Server.TrustedProxies) > 0 {
+		log.Printf("trusted proxies: %v", cfg.Server.TrustedProxies)
 	}
 
 	database, err := db.Connect(cfg.Database.URL)
@@ -106,6 +114,9 @@ func main() {
 	if err := adminAccess.Reload(); err != nil {
 		log.Printf("admin access policy: %v", err)
 	}
+	if adminAccess.GeoEnabled() && (g == nil || !g.Loaded()) {
+		log.Printf("WARNING: admin GeoIP policy is enabled but the GeoIP database is not loaded; the policy fails open")
+	}
 	go adminAccess.Run(60 * time.Second)
 
 	apiKeys := apikeys.New(database)
@@ -165,6 +176,7 @@ func main() {
 	ps.AllowPrivateUpstream = cfg.Security.Upstream.AllowPrivate
 	ps.AllowedUpstreamHosts = cfg.Security.Upstream.AllowedHosts
 	ps.AdminAccess = adminAccess
+	ps.Trusted = trustedProxies
 
 	bb := settingsStore.Get().Security.BadBehavior
 	ps.AutoBan = autoban.New(autoban.Config{
@@ -313,6 +325,7 @@ func main() {
 		Settings:             settingsStore,
 		Notifier:             notifier,
 		AutoBan:              ps.AutoBan,
+		Trusted:              trustedProxies,
 	})
 	go func() {
 		sig := make(chan os.Signal, 1)

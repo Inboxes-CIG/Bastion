@@ -23,6 +23,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/bot"
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
+	"github.com/inboxes-cig/bastion/internal/clientip"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/customfilter"
 	"github.com/inboxes-cig/bastion/internal/db"
@@ -56,6 +57,7 @@ type Server struct {
 	Lockout              *siteaccess.Lockout
 	AutoBan              *autoban.Detector
 	Bots                 *bot.Verifier
+	Trusted              *clientip.Trusted
 	AdminAccess          *adminaccess.Cache
 	InsecureTransport    *http.Transport
 	HTTPAddr             string
@@ -287,18 +289,8 @@ func remoteIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-func getClientIP(r *http.Request) string {
-	ip := r.RemoteAddr
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		ip = strings.SplitN(fwd, ",", 2)[0]
-	} else if xr := r.Header.Get("X-Real-IP"); xr != "" {
-		ip = xr
-	}
-	ip = strings.TrimSpace(ip)
-	if h, _, err := net.SplitHostPort(ip); err == nil {
-		ip = h
-	}
-	return ip
+func (s *Server) clientIP(r *http.Request) string {
+	return clientip.Client(r.RemoteAddr, r.Header, s.Trusted)
 }
 
 // statusSilentBlock is the nginx-style "closed without response" marker. It is
@@ -400,7 +392,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 	entry := accesslog.Entry{
 		Time:      start,
-		ClientIP:  getClientIP(r),
+		ClientIP:  s.clientIP(r),
 		Host:      r.Host,
 		Method:    r.Method,
 		Path:      loggedRequestURI(r),
@@ -412,7 +404,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	siteAllowedForBan := false
 	botExempted := false
 	peerIP := remoteIP(r)
-	incomingForwarded := r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != ""
+	incomingForwarded := (r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "") && s.Trusted.IsTrusted(peerIP)
 	defer func() {
 		entry.Status = sw.status
 		entry.Bytes = sw.bytes
@@ -461,14 +453,14 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" {
 			// Trustworthy client IP for the API IP allowlist: overwrite any
-			// client-supplied values with the direct peer address. The inner
-			// API trusts only X-Real-IP, never X-Forwarded-For.
-			peer := r.RemoteAddr
-			if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-				peer = host
+			// client-supplied values with the resolved client address. The
+			// inner API trusts X-Real-IP only from loopback/trusted proxies.
+			clientAddr := entry.ClientIP
+			if clientAddr == "" {
+				clientAddr = remoteIP(r)
 			}
-			r.Header.Set("X-Real-IP", peer)
-			r.Header.Set("X-Forwarded-For", peer)
+			r.Header.Set("X-Real-IP", clientAddr)
+			r.Header.Set("X-Forwarded-For", clientAddr)
 			upstream, _ := url.Parse("http://127.0.0.1:8080")
 			rp := httputil.NewSingleHostReverseProxy(upstream)
 			rp.ServeHTTP(sw, r)

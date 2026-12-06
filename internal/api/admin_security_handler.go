@@ -2,13 +2,13 @@ package api
 
 import (
 	"fmt"
-	"net"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/inboxes-cig/bastion/internal/adminaccess"
 	"github.com/inboxes-cig/bastion/internal/audit"
+	"github.com/inboxes-cig/bastion/internal/clientip"
 	"github.com/inboxes-cig/bastion/internal/db"
 	"github.com/inboxes-cig/bastion/internal/geoip"
 	"github.com/inboxes-cig/bastion/internal/iplist"
@@ -16,9 +16,10 @@ import (
 )
 
 type AdminSecurityHandler struct {
-	DB     *gorm.DB
-	Access *adminaccess.Cache
-	GeoIP  *geoip.Lookup
+	DB      *gorm.DB
+	Access  *adminaccess.Cache
+	GeoIP   *geoip.Lookup
+	Trusted *clientip.Trusted
 }
 
 type adminIPRequest struct {
@@ -216,7 +217,7 @@ func (h *AdminSecurityHandler) guard(c *gin.Context, revert func()) bool {
 		InternalError(c, err.Error())
 		return false
 	}
-	if ok, _ := h.Access.Check(requestClientIP(c), h.GeoIP); !ok {
+	if ok, _ := h.Access.Check(h.requestClientIP(c), h.GeoIP); !ok {
 		revert()
 		_ = h.Access.Reload()
 		BadRequest(c, "diese Änderung würde deinen eigenen GUI-Zugriff sperren")
@@ -225,17 +226,6 @@ func (h *AdminSecurityHandler) guard(c *gin.Context, revert func()) bool {
 	return true
 }
 
-func requestClientIP(c *gin.Context) string {
-	if xff := c.GetHeader("X-Forwarded-For"); xff != "" {
-		if i := strings.IndexByte(xff, ','); i >= 0 {
-			xff = xff[:i]
-		}
-		if ip := strings.TrimSpace(xff); ip != "" {
-			return ip
-		}
-	}
-	if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
-		return host
-	}
-	return c.Request.RemoteAddr
+func (h *AdminSecurityHandler) requestClientIP(c *gin.Context) string {
+	return clientip.Client(c.Request.RemoteAddr, c.Request.Header, h.Trusted)
 }

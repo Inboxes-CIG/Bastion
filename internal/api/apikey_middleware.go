@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -9,27 +8,21 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/inboxes-cig/bastion/internal/apikeys"
 	"github.com/inboxes-cig/bastion/internal/auth"
+	"github.com/inboxes-cig/bastion/internal/clientip"
 	"github.com/inboxes-cig/bastion/internal/db"
 )
 
-// clientIPFromProxy returns the real client IP for API-key requests. Only
-// X-Real-IP (set by our own reverse proxy for admin hosts) and the direct peer
-// address are trusted; client-supplied X-Forwarded-For is deliberately
-// ignored so the API IP allowlist cannot be bypassed by header spoofing.
-func clientIPFromProxy(c *gin.Context) string {
-	if v := strings.TrimSpace(c.GetHeader("X-Real-IP")); v != "" {
-		return v
-	}
-	if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil {
-		return host
-	}
-	return c.Request.RemoteAddr
+// clientIPFromProxy returns the real client IP for API-key requests.
+// Forwarding headers are trusted only from loopback or configured proxies;
+// a directly exposed API therefore cannot be bypassed with X-Real-IP.
+func clientIPFromProxy(c *gin.Context, trusted *clientip.Trusted) string {
+	return clientip.Client(c.Request.RemoteAddr, c.Request.Header, trusted)
 }
 
 // apiKeyAuthMiddleware accepts either a JWT access token (three dot-separated
 // segments) or an API key. API keys are checked against the global API IP
 // allowlist (empty = loopback only), their own expiry and the rate limit.
-func apiKeyAuthMiddleware(jwtSecret string, keys *apikeys.Service) gin.HandlerFunc {
+func apiKeyAuthMiddleware(jwtSecret string, keys *apikeys.Service, trusted *clientip.Trusted) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
 		if header == "" {
@@ -58,7 +51,7 @@ func apiKeyAuthMiddleware(jwtSecret string, keys *apikeys.Service) gin.HandlerFu
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
-		ip := clientIPFromProxy(c)
+		ip := clientIPFromProxy(c, trusted)
 		if !keys.IPAllowed(ip) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "api access denied from this ip"})
 			return

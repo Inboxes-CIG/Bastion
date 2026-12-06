@@ -9,12 +9,13 @@ import (
 
 type Config struct {
 	Server struct {
-		HTTPAddr    string   `yaml:"http_addr"`
-		HTTPSAddr   string   `yaml:"https_addr"`
-		APIAddr     string   `yaml:"api_addr"`
-		AdminHosts  []string `yaml:"admin_hosts"`
-		CORSOrigins []string `yaml:"cors_origins"`
-		HTTP3       *bool    `yaml:"http3"`
+		HTTPAddr       string   `yaml:"http_addr"`
+		HTTPSAddr      string   `yaml:"https_addr"`
+		APIAddr        string   `yaml:"api_addr"`
+		AdminHosts     []string `yaml:"admin_hosts"`
+		CORSOrigins    []string `yaml:"cors_origins"`
+		HTTP3          *bool    `yaml:"http3"`
+		TrustedProxies []string `yaml:"trusted_proxies"`
 	} `yaml:"server"`
 	Database struct {
 		URL string `yaml:"url"`

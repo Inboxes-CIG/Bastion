@@ -100,6 +100,13 @@ func (c *Cache) Reload() error {
 	return nil
 }
 
+// GeoEnabled reports whether a GeoIP policy is configured.
+func (c *Cache) GeoEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.geoEnabled
+}
+
 func (c *Cache) Run(interval time.Duration) {
 	if interval <= 0 {
 		interval = 60 * time.Second
