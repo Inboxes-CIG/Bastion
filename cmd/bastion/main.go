@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/api"
 	"github.com/inboxes-cig/bastion/internal/apikeys"
 	"github.com/inboxes-cig/bastion/internal/autoban"
+	"github.com/inboxes-cig/bastion/internal/backup"
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/certnotify"
@@ -28,13 +30,23 @@ import (
 	"github.com/inboxes-cig/bastion/internal/settings"
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
 	"github.com/inboxes-cig/bastion/internal/system"
+	"github.com/inboxes-cig/bastion/internal/version"
+	"github.com/inboxes-cig/bastion/internal/worker"
 	"os"
 	"os/signal"
 	"syscall"
 )
 
 func main() {
-	cfg, err := config.Load("/etc/bastion/config.yaml")
+	if len(os.Args) > 1 && os.Args[1] == "backup" {
+		os.Exit(backup.Run(os.Args[2:]))
+	}
+
+	cfgPath := os.Getenv("BASTION_CONFIG")
+	if cfgPath == "" {
+		cfgPath = "/etc/bastion/config.yaml"
+	}
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
@@ -68,6 +80,19 @@ func main() {
 		log.Printf("===================================")
 	}
 
+	// Worker identity + heartbeat. Every instance may do everything; the
+	// database locks elect one instance for recurring background jobs.
+	registry := worker.New(database, cfg.Server.WorkerName)
+	if err := registry.Register(); err != nil {
+		log.Printf("worker: register: %v", err)
+	} else {
+		log.Printf("worker: registered as %q (%s)", registry.Name, registry.WorkerID())
+	}
+	go registry.Run(context.Background())
+	leader := func(name string, ttl time.Duration) func(func()) {
+		return func(fn func()) { registry.WithLock(name, ttl, fn) }
+	}
+
 	cm := cert.NewManager(database, cfg.Certs.StorageDir)
 	if err := cm.MigrateManual(); err != nil {
 		log.Printf("cert migration: %v", err)
@@ -79,7 +104,8 @@ func main() {
 	}
 
 	system.Prime()
-	accessLog := accesslog.NewWithPersistence(cfg.Logging.Dir, cfg.Logging.MaxMemory, cfg.Logging.RetentionDays)
+	accessLog := accesslog.NewWithPersistence(cfg.Logging.Dir, cfg.Logging.AggregateDir, cfg.Logging.MaxMemory, cfg.Logging.RetentionDays)
+	accessLog.SetWorker(registry.Name)
 	defer accessLog.Close()
 
 	cacheEnabled := true
@@ -105,6 +131,7 @@ func main() {
 		log.Printf("external blocklists seed: %v", err)
 	}
 	extBL := extblocklist.New(database, "/var/lib/bastion/blocklists")
+	extBL.Leader = leader("extblocklist-refresh", 30*time.Minute)
 	if err := extBL.Load(); err != nil {
 		log.Printf("external blocklists load: %v", err)
 	}
@@ -135,7 +162,22 @@ func main() {
 	if err := cm.LoadAll(); err != nil {
 		log.Printf("cert load: %v", err)
 	}
-	settingsStore := settings.New("/var/lib/bastion/settings.json")
+	// Certificates are stored in the shared database. Reload them regularly so
+	// certificates issued on another worker become available here without a
+	// restart.
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			if err := cm.LoadAll(); err != nil {
+				log.Printf("cert reload: %v", err)
+			}
+		}
+	}()
+	settingsStore := settings.New(database, "/var/lib/bastion/settings.json")
+	if err := settingsStore.EnsureBackup(settings.Backup{Enabled: true, Time: "03:00", KeepDays: 14}); err != nil {
+		log.Printf("settings: backup defaults: %v", err)
+	}
 	autoBanEnabled := true
 	if cfg.Security.AutoBan404.Enabled != nil {
 		autoBanEnabled = *cfg.Security.AutoBan404.Enabled
@@ -151,6 +193,7 @@ func main() {
 		log.Printf("settings: bad behavior defaults: %v", err)
 	}
 	notifier := certnotify.New(database, cm, settingsStore)
+	notifier.Leader = leader("cert-notify", 15*time.Minute)
 	go notifier.Run(6*time.Hour, time.Minute)
 	adminHosts := cfg.Server.AdminHosts
 	if len(adminHosts) == 0 {
@@ -259,6 +302,7 @@ func main() {
 			Path:       "/",
 			Status:     403,
 			IP:         ip,
+			Worker:     registry.Name,
 			Details:    "Auto-Ban " + tier + " nach wiederholten Fehlerantworten",
 		}).Error
 		if err := ipL.Reload(); err != nil {
@@ -266,6 +310,21 @@ func main() {
 		}
 		log.Printf("auto-ban: blocked %s – %s", ip, tier)
 	})
+	// Pick up settings changed through another worker.
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			settingsStore.Refresh()
+			b := settingsStore.Get().Security.BadBehavior
+			ps.AutoBan.UpdateConfig(autoban.Config{
+				Enabled:       b.Enabled,
+				Statuses:      b.Statuses,
+				Threshold:     b.Threshold,
+				WindowSeconds: b.WindowSeconds,
+			})
+		}
+	}()
 	go func() {
 		if err := ps.Start(); err != nil {
 			log.Fatalf("proxy: %v", err)
@@ -273,36 +332,45 @@ func main() {
 	}()
 
 	// API server
-	go func() {
-		runRenewal := func() {
-			var certs []db.Certificate
-			cutoff := time.Now().Add(30 * 24 * time.Hour)
-			if err := database.Where("source = ? AND not_after IS NOT NULL AND not_after < ?", "letsencrypt", cutoff).Find(&certs).Error; err != nil {
-				return
+	if cfg.IsMaster() {
+		go func() {
+			runRenewal := func() {
+				var certs []db.Certificate
+				cutoff := time.Now().Add(30 * 24 * time.Hour)
+				if err := database.Where("source = ? AND not_after IS NOT NULL AND not_after < ?", "letsencrypt", cutoff).Find(&certs).Error; err != nil {
+					return
+				}
+				for _, c := range certs {
+					tenant := ""
+					if c.TenantID != uuid.Nil {
+						tenant = c.TenantID.String()
+					}
+					domains := cm.SANsFromPEM(c.CertPEM)
+					if len(domains) == 0 {
+						domains = []string{c.Domain}
+					}
+					if err := cm.IssueLetsEncrypt(domains, c.Email, tenant, ""); err != nil {
+						log.Printf("renew %s: %v", c.Domain, err)
+					} else {
+						log.Printf("renewed Let's Encrypt cert for %s", c.Domain)
+					}
+				}
 			}
-			for _, c := range certs {
-				tenant := ""
-				if c.TenantID != uuid.Nil {
-					tenant = c.TenantID.String()
+			renew := func() {
+				if registry.WorkerID() == uuid.Nil {
+					runRenewal()
+					return
 				}
-				domains := cm.SANsFromPEM(c.CertPEM)
-				if len(domains) == 0 {
-					domains = []string{c.Domain}
-				}
-				if err := cm.IssueLetsEncrypt(domains, c.Email, tenant, ""); err != nil {
-					log.Printf("renew %s: %v", c.Domain, err)
-				} else {
-					log.Printf("renewed Let's Encrypt cert for %s", c.Domain)
-				}
+				registry.WithLock("letsencrypt-renewal", 30*time.Minute, runRenewal)
 			}
-		}
-		time.Sleep(2 * time.Minute)
-		runRenewal()
-		ticker := time.NewTicker(12 * time.Hour)
-		for range ticker.C {
-			runRenewal()
-		}
-	}()
+			time.Sleep(2 * time.Minute)
+			renew()
+			ticker := time.NewTicker(12 * time.Hour)
+			for range ticker.C {
+				renew()
+			}
+		}()
+	}
 
 	router := api.NewRouter(api.Deps{
 		DB:                   database,
@@ -326,6 +394,10 @@ func main() {
 		Notifier:             notifier,
 		AutoBan:              ps.AutoBan,
 		Trusted:              trustedProxies,
+		WorkerName:           registry.Name,
+		DatabaseURL:          cfg.Database.URL,
+		Version:              version.Version,
+		IsMaster:             cfg.IsMaster(),
 	})
 	go func() {
 		sig := make(chan os.Signal, 1)

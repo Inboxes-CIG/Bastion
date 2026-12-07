@@ -39,6 +39,9 @@ type Manager struct {
 
 	refreshMu  sync.Mutex
 	refreshing map[string]bool
+
+	// Leader runs a refresh only on the elected worker. Nil means always.
+	Leader func(fn func())
 }
 
 func New(db *gorm.DB, dir string) *Manager {
@@ -182,9 +185,16 @@ func (m *Manager) RefreshAsync(slug string) {
 			delete(m.refreshing, slug)
 			m.refreshMu.Unlock()
 		}()
-		if err := m.Refresh(slug); err != nil {
-			log.Printf("external blocklist %s: %v", slug, err)
+		run := func() {
+			if err := m.Refresh(slug); err != nil {
+				log.Printf("external blocklist %s: %v", slug, err)
+			}
 		}
+		if m.Leader != nil {
+			m.Leader(run)
+			return
+		}
+		run()
 	}()
 }
 

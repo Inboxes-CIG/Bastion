@@ -8,10 +8,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/inboxes-cig/bastion/internal/db"
 )
 
@@ -46,14 +46,10 @@ func TestValidateCSR(t *testing.T) {
 	}
 }
 
-func TestCSRFileLifecycle(t *testing.T) {
-	m := &Manager{dir: t.TempDir()}
-	id := uuid.New()
+func TestCSRDatabaseLifecycle(t *testing.T) {
+	m := &Manager{}
 	csr := testCSR(t)
-	if err := m.writeCSRFile(id, csr); err != nil {
-		t.Fatal(err)
-	}
-	cert := &db.Certificate{ID: id, Domain: "example.test", Source: "manual"}
+	cert := &db.Certificate{Domain: "example.test", Source: "manual", CSRPEM: strings.TrimSpace(csr)}
 	if !m.HasCSR(cert) {
 		t.Fatal("HasCSR = false, want true")
 	}
@@ -64,13 +60,31 @@ func TestCSRFileLifecycle(t *testing.T) {
 	if strings.TrimSpace(got) != strings.TrimSpace(csr) {
 		t.Fatal("CSR round-trip mismatch")
 	}
-	if err := m.writeCSRFile(id, ""); err != nil {
-		t.Fatal(err)
-	}
+	cert.CSRPEM = ""
 	if m.HasCSR(cert) {
 		t.Fatal("HasCSR = true after removal")
 	}
-	if _, err := os.Stat(m.csrPath(id)); !os.IsNotExist(err) {
-		t.Fatalf("CSR file still exists: %v", err)
+	if _, err := m.ReadCSR(cert); err == nil {
+		t.Fatal("expected error for missing CSR")
+	}
+}
+
+func TestCSRLegacyFileFallback(t *testing.T) {
+	csr := testCSR(t)
+	path := filepath.Join(t.TempDir(), "csr.pem")
+	if err := os.WriteFile(path, []byte(csr), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{}
+	cert := &db.Certificate{Domain: "example.test", Source: "manual", CSRPath: path}
+	if !m.HasCSR(cert) {
+		t.Fatal("HasCSR = false, want true")
+	}
+	got, err := m.ReadCSR(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(got) != strings.TrimSpace(csr) {
+		t.Fatal("legacy CSR mismatch")
 	}
 }

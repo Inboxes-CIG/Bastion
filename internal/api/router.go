@@ -48,6 +48,10 @@ type Deps struct {
 	Notifier             *certnotify.Service
 	AutoBan              *autoban.Detector
 	Trusted              *clientip.Trusted
+	WorkerName           string
+	DatabaseURL          string
+	Version              string
+	IsMaster             bool
 }
 
 func securityHeaders() gin.HandlerFunc {
@@ -88,7 +92,7 @@ func NewRouter(d Deps) *gin.Engine {
 	r.Use(gin.Logger())
 	r.Use(securityHeaders())
 	r.Use(cors(d.CORSOrigins))
-	r.Use(audit.Middleware(d.DB))
+	r.Use(audit.Middleware(d.DB, d.WorkerName))
 
 	mfaKey := d.SessionSecret
 	if mfaKey == "" {
@@ -103,7 +107,7 @@ func NewRouter(d Deps) *gin.Engine {
 	tenantH := &TenantHandler{DB: d.DB}
 	userH := &UserHandler{DB: d.DB}
 	roleH := &RoleHandler{DB: d.DB}
-	certH := &CertHandler{DB: d.DB, Certs: d.Certs}
+	certH := &CertHandler{DB: d.DB, Certs: d.Certs, IsMaster: d.IsMaster}
 	tmplH := &TemplateHandler{DB: d.DB, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
 	siteH := &SiteHandler{DB: d.DB, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
 	locH := &LocationHandler{DB: d.DB, Cache: d.Cache, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
@@ -123,6 +127,8 @@ func NewRouter(d Deps) *gin.Engine {
 	iplH := &IPListHandler{DB: d.DB, IPs: d.IPList}
 	extH := &ExternalBlocklistHandler{DB: d.DB, Manager: d.External}
 	cacheH := &CacheHandler{DB: d.DB, Cache: d.Cache}
+	backupH := &BackupHandler{Settings: d.Settings, DatabaseURL: d.DatabaseURL, Version: d.Version, IsMaster: d.IsMaster}
+	workerH := &WorkerHandler{DB: d.DB, Current: d.WorkerName}
 
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(200, gin.H{"status": "ok"}) })
 
@@ -181,6 +187,15 @@ func NewRouter(d Deps) *gin.Engine {
 
 			protected.GET("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Get)
 			protected.PUT("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Update)
+
+			// Backup schedule and archives
+			protected.GET("/settings/backup", auth.RequireRole("superadmin"), backupH.Get)
+			protected.PUT("/settings/backup", auth.RequireRole("superadmin"), backupH.Update)
+			protected.GET("/admin/backups", auth.RequireRole("superadmin"), backupH.List)
+			protected.POST("/admin/backups/run", auth.RequireRole("superadmin"), backupH.Run)
+
+			// Worker registry (shared database)
+			protected.GET("/admin/workers", auth.RequireRole("superadmin"), workerH.List)
 
 			protected.GET("/bots", botH.List)
 

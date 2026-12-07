@@ -211,6 +211,7 @@ export default function Logs() {
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{t('Zeit')}</th>
                   <th className="px-3 py-2.5 font-semibold">Host / {t('Site')}</th>
                   <th className="px-3 py-2.5 font-semibold">Client IP</th>
+                  <th className="px-3 py-2.5 font-semibold">{t('Worker')}</th>
                   <th className="px-3 py-2.5 font-semibold">{t('Methode')}</th>
                   <th className="px-3 py-2.5 font-semibold">{t('Pfad')}</th>
                   <th className="px-3 py-2.5 font-semibold">{t('Status')}</th>
@@ -230,6 +231,7 @@ export default function Logs() {
                       <div className="font-mono text-xs text-slate-600">{e.client_ip}</div>
                       <div className="text-[11px] text-slate-400 truncate max-w-[220px]" title={e.user_agent || ''}>{clientLabel(e.user_agent) || '—'}</div>
                     </td>
+                    <td className="px-3 py-2 text-xs text-slate-500 whitespace-nowrap">{e.worker || '-'}</td>
                     <td className="px-3 py-2 text-xs text-slate-500">{e.method}</td>
                     <td className="px-3 py-2 text-slate-600 max-w-xs truncate" title={e.path}>{e.path}</td>
                     <td className="px-3 py-2"><Badge variant={statusVariant(e.status)}>{e.status}</Badge></td>

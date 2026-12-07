@@ -4,16 +4,15 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/inboxes-cig/bastion/internal/db"
 )
 
@@ -43,39 +42,56 @@ func testPair(t *testing.T) (string, string) {
 	return string(certPEM), string(keyPEM)
 }
 
-func TestManualFilesRoundTrip(t *testing.T) {
-	m := &Manager{dir: t.TempDir(), cache: map[string]*tls.Certificate{}}
-	id := uuid.New()
+func TestReadCertPEMFromDatabase(t *testing.T) {
 	certPEM, keyPEM := testPair(t)
-	nb := time.Now().Add(-time.Hour)
-	na := time.Now().Add(time.Hour)
-
-	if err := m.writeCertFiles(id, "example.test", "", certPEM, keyPEM, "test", "manual", &nb, &na, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	certPath, keyPath := m.certPaths(id)
-	if _, err := os.Stat(certPath); err != nil {
-		t.Fatal(err)
-	}
-	if info, err := os.Stat(keyPath); err != nil {
-		t.Fatal(err)
-	} else if info.Mode().Perm() != 0o600 {
-		t.Fatalf("key mode = %o, want 600", info.Mode().Perm())
-	}
-
-	cert := &db.Certificate{ID: id, Domain: "example.test", Source: "manual", CertPath: certPath, KeyPath: keyPath}
-	gotCert, gotKey, err := m.readCertPEM(cert)
+	m := &Manager{}
+	gotCert, gotKey, err := m.readCertPEM(&db.Certificate{CertPEM: certPEM, KeyPEM: keyPEM})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gotCert != certPEM || gotKey != keyPEM {
 		t.Fatal("round-trip mismatch")
 	}
-	if err := m.UpdateMeta(cert); err != nil {
+}
+
+func TestReadCertPEMLegacyFileFallback(t *testing.T) {
+	certPEM, keyPEM := testPair(t)
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+	if err := os.WriteFile(certPath, []byte(certPEM), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.removeCertFiles(cert)
-	if _, err := os.Stat(certPath); !os.IsNotExist(err) {
-		t.Fatalf("cert file still exists: %v", err)
+	if err := os.WriteFile(keyPath, []byte(keyPEM), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{}
+	gotCert, gotKey, err := m.readCertPEM(&db.Certificate{CertPath: certPath, KeyPath: keyPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotCert != certPEM || gotKey != keyPEM {
+		t.Fatal("legacy fallback mismatch")
+	}
+}
+
+func TestReadCertPEMMissing(t *testing.T) {
+	if _, _, err := (&Manager{}).readCertPEM(&db.Certificate{}); err == nil {
+		t.Fatal("expected error for empty certificate")
+	}
+}
+
+func TestParseCertMeta(t *testing.T) {
+	certPEM, _ := testPair(t)
+	issuer, nb, na, leaf := parseCertMeta(certPEM)
+	if issuer != "example.test" || nb == nil || na == nil || leaf == nil {
+		t.Fatalf("unexpected metadata: issuer=%q nb=%v na=%v leaf=%v", issuer, nb, na, leaf)
+	}
+}
+
+func TestNormalizeSelfSignedHosts(t *testing.T) {
+	got := normalizeSelfSignedHosts([]string{" Example.Test ", "example.test", "bad host", ""})
+	if len(got) != 1 || got[0] != "example.test" {
+		t.Fatalf("got %v", got)
 	}
 }

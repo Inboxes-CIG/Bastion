@@ -33,6 +33,7 @@ type Entry struct {
 	Referer     string    `json:"referer"`
 	Proto       string    `json:"proto"`
 	Admin       bool      `json:"admin"`
+	Worker      string    `json:"worker,omitempty"`
 }
 
 type SiteStat struct {
@@ -94,12 +95,15 @@ type Logger struct {
 	blockedCountries map[string]int64
 
 	windowCachedAt time.Time
+	windowSinceMin int64
 	windowStats    Stats
 
-	dir     string
-	writeCh chan Entry
-	stopCh  chan struct{}
-	doneCh  chan struct{}
+	dir          string
+	aggregateDir string
+	worker       string
+	writeCh      chan Entry
+	stopCh       chan struct{}
+	doneCh       chan struct{}
 
 	curDate string
 	file    *os.File
@@ -123,19 +127,43 @@ func New(capacity int) *Logger {
 	return newLogger("", capacity)
 }
 
-func NewWithPersistence(dir string, capacity, retentionDays int) *Logger {
-	l := newLogger(dir, capacity)
-	if dir == "" {
+// NewWithPersistence creates the logger. Access log entries are always
+// written to writeDir. When aggregateDir is set (on the master), queries and
+// statistics read the aggregated files from rsyslog instead of the local
+// directory, so every worker's traffic is visible.
+func NewWithPersistence(writeDir, aggregateDir string, capacity, retentionDays int) *Logger {
+	l := newLogger(writeDir, capacity)
+	l.aggregateDir = strings.TrimSpace(aggregateDir)
+	if l.aggregateDir != "" {
+		// Only switch to the aggregated view when the master's rsyslog
+		// directory actually exists. Workers keep reading local logs.
+		if fi, err := os.Stat(l.aggregateDir); err != nil || !fi.IsDir() {
+			l.aggregateDir = ""
+		} else {
+			// On the master the process writes its own entries straight into
+			// the aggregate directory; rsyslog only appends remote workers.
+			l.dir = l.aggregateDir
+			writeDir = l.aggregateDir
+			l.cleanupDir(l.aggregateDir, retentionDays)
+		}
+	}
+	if writeDir == "" {
+		if l.aggregateDir != "" {
+			l.loadRecent()
+		}
 		return l
 	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		log.Printf("accesslog: mkdir %s: %v", dir, err)
+	if err := os.MkdirAll(writeDir, 0o750); err != nil {
+		log.Printf("accesslog: mkdir %s: %v", writeDir, err)
 		l.dir = ""
+		if l.aggregateDir != "" {
+			l.loadRecent()
+		}
 		return l
 	}
 	l.cleanupOld(retentionDays)
 	l.loadRecent()
-	if f, err := os.OpenFile(filepath.Join(dir, "access.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640); err == nil {
+	if f, err := os.OpenFile(filepath.Join(writeDir, "access.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640); err == nil {
 		l.combined = f
 		l.combinedW = bufio.NewWriterSize(f, 64*1024)
 	}
@@ -165,11 +193,33 @@ func newLogger(dir string, capacity int) *Logger {
 	}
 }
 
+// SetWorker tags new entries with the worker name. Existing files keep the
+// worker that wrote them.
+func (l *Logger) SetWorker(name string) {
+	l.mu.Lock()
+	l.worker = strings.TrimSpace(name)
+	l.mu.Unlock()
+}
+
+// readDir is the directory queried for logs. On the master this is the rsyslog
+// aggregate directory; elsewhere it is the local write directory.
+func (l *Logger) readDir() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.aggregateDir != "" {
+		return l.aggregateDir
+	}
+	return l.dir
+}
+
 func (l *Logger) Record(e Entry) {
 	if e.Time.IsZero() {
 		e.Time = time.Now()
 	}
 	l.mu.Lock()
+	if e.Worker == "" {
+		e.Worker = l.worker
+	}
 	l.seq++
 	e.Seq = l.seq
 	l.entries[l.head] = e
@@ -353,10 +403,14 @@ func (l *Logger) writeBatch(batch []Entry) {
 
 func (l *Logger) openFile(date string) error {
 	path := filepath.Join(l.dir, "access-"+date+".jsonl")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	// 0660 lets rsyslog (member of the bastion group) append remote workers'
+	// entries to the same daily file on the master. Chmod after open because
+	// the process umask would otherwise strip the group write bit.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o660)
 	if err != nil {
 		return err
 	}
+	_ = os.Chmod(path, 0o660)
 	l.file = f
 	l.writer = bufio.NewWriterSize(f, 64*1024)
 	l.curDate = date
@@ -376,14 +430,31 @@ func (l *Logger) closeFile() {
 }
 
 func (l *Logger) cleanupOld(days int) {
+	l.cleanupDir(l.dir, days)
+}
+
+func (l *Logger) cleanupDir(dir string, days int) {
+	if dir == "" {
+		return
+	}
 	if days <= 0 {
 		days = 30
 	}
 	cutoff := time.Now().AddDate(0, 0, -days)
-	files, _ := l.Files()
-	for _, f := range files {
-		if f.Modified.Before(cutoff) {
-			_ = os.Remove(filepath.Join(l.dir, f.Name))
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "access-") || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
 }
@@ -393,7 +464,7 @@ func (l *Logger) loadRecent() {
 	if len(files) == 0 {
 		return
 	}
-	path := filepath.Join(l.dir, files[len(files)-1].Name)
+	path := filepath.Join(l.readDir(), files[len(files)-1].Name)
 	entries := readTail(path, l.cap)
 	l.mu.Lock()
 	for _, e := range entries {
@@ -458,10 +529,11 @@ func (l *Logger) recomputeStats() {
 }
 
 func (l *Logger) Files() ([]LogFile, error) {
-	if l.dir == "" {
+	dir := l.readDir()
+	if dir == "" {
 		return nil, nil
 	}
-	ents, err := os.ReadDir(l.dir)
+	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -481,13 +553,14 @@ func (l *Logger) Files() ([]LogFile, error) {
 }
 
 func (l *Logger) QueryFile(name string, q Query) ([]Entry, int) {
-	if l.dir == "" || name == "" {
+	dir := l.readDir()
+	if dir == "" || name == "" {
 		return nil, 0
 	}
 	if strings.ContainsAny(name, "/\\") || !strings.HasPrefix(name, "access-") || !strings.HasSuffix(name, ".jsonl") {
 		return nil, 0
 	}
-	f, err := os.Open(filepath.Join(l.dir, name))
+	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {
 		return nil, 0
 	}
@@ -654,9 +727,7 @@ type siteStatsCacheEntry struct {
 // Results are cached for 30 seconds.
 func (l *Logger) SiteStatsSince(since time.Time, hostToDomain map[string]string) map[string]SiteRangeStats {
 	out := map[string]SiteRangeStats{}
-	l.mu.Lock()
-	dir := l.dir
-	l.mu.Unlock()
+	dir := l.readDir()
 	if dir == "" || len(hostToDomain) == 0 {
 		return out
 	}
@@ -758,13 +829,15 @@ func (l *Logger) StatsForDomains(since time.Time, domains map[string]bool) Stats
 
 func (l *Logger) statsFor(since time.Time, domains map[string]bool, cache bool) Stats {
 	l.mu.Lock()
-	if cache && !l.windowCachedAt.IsZero() && time.Since(l.windowCachedAt) < 30*time.Second {
+	sinceMin := since.Unix() / 60
+	if cache && !l.windowCachedAt.IsZero() && time.Since(l.windowCachedAt) < 30*time.Second &&
+		l.windowSinceMin == sinceMin {
 		st := l.windowStats
 		l.mu.Unlock()
 		return st
 	}
-	dir := l.dir
 	l.mu.Unlock()
+	dir := l.readDir()
 
 	st := Stats{ByStatus: map[string]int64{}, ByReason: map[string]int64{}}
 	if dir == "" {
@@ -863,11 +936,26 @@ func (l *Logger) statsFor(since time.Time, domains map[string]bool, cache bool) 
 	l.mu.Lock()
 	l.windowStats = st
 	l.windowCachedAt = time.Now()
+	l.windowSinceMin = sinceMin
 	l.mu.Unlock()
 	return st
 }
 
 func (l *Logger) Stats() Stats {
+	l.mu.RLock()
+	aggregate := l.aggregateDir
+	since := l.statsSince
+	started := l.started
+	l.mu.RUnlock()
+
+	// On the master the aggregates contain every worker's traffic, so the
+	// dashboard must count the files rather than the local ring buffer.
+	if aggregate != "" {
+		st := l.statsFor(since, nil, true)
+		st.UptimeSeconds = int64(time.Since(started).Seconds())
+		return st
+	}
+
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
@@ -908,7 +996,6 @@ func (l *Logger) Stats() Stats {
 	}
 	st.BlockedCountries = countries
 
-	since := l.statsSince
 	if since.IsZero() {
 		since = l.started
 	}

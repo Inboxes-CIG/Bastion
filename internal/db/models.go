@@ -246,6 +246,7 @@ type Certificate struct {
 	CertPath  string     `gorm:"type:text" json:"-"`
 	KeyPath   string     `gorm:"type:text" json:"-"`
 	CSRPath   string     `gorm:"type:text" json:"-"`
+	CSRPEM    string     `gorm:"column:csr_pem;type:text" json:"-"`
 	HasCSR    bool       `gorm:"-" json:"has_csr"`
 	Issuer    string     `json:"issuer"`
 	NotBefore *time.Time `json:"not_before"`
@@ -400,6 +401,7 @@ type AuditLog struct {
 	Path       string     `json:"path"`
 	Status     int        `json:"status"`
 	IP         string     `json:"ip"`
+	Worker     string     `gorm:"index" json:"worker"`
 	Details    string     `json:"details"`
 	CreatedAt  time.Time  `gorm:"index" json:"created_at"`
 }
@@ -422,6 +424,43 @@ type RefreshToken struct {
 	CreatedAt  time.Time  `json:"created_at"`
 }
 
+// SystemSetting stores cluster-wide runtime settings as JSON (notifications,
+// security, backup) so every worker sees the same configuration.
+type SystemSetting struct {
+	Key       string    `gorm:"primaryKey;size:64" json:"key"`
+	Value     string    `gorm:"type:text;not null" json:"-"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Worker is one Bastion instance sharing the database.
+type Worker struct {
+	ID            uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Name          string    `gorm:"uniqueIndex;not null" json:"name"`
+	Hostname      string    `json:"hostname"`
+	IP            string    `json:"ip"`
+	LastHeartbeat time.Time `gorm:"index" json:"last_heartbeat"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// WorkerLock coordinates background jobs between workers. Expired locks can be
+// taken over by another worker.
+type WorkerLock struct {
+	Name      string    `gorm:"primaryKey;size:128" json:"name"`
+	WorkerID  uuid.UUID `gorm:"type:uuid;index;not null" json:"worker_id"`
+	ExpiresAt time.Time `gorm:"index;not null" json:"expires_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 func AutoMigrate(d *gorm.DB) error {
-	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{})
+	// Early 1.3.1 test builds created "csrpem" (GORM's default for CSRPEM).
+	// Rename it before AutoMigrate so databases upgraded from such a build keep
+	// using the documented "csr_pem" column.
+	if d.Migrator().HasTable(&Certificate{}) && d.Migrator().HasColumn(&Certificate{}, "csrpem") &&
+		!d.Migrator().HasColumn(&Certificate{}, "csr_pem") {
+		if err := d.Exec("ALTER TABLE certificates RENAME COLUMN csrpem TO csr_pem").Error; err != nil {
+			return err
+		}
+	}
+	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{})
 }

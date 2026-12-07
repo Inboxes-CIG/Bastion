@@ -44,8 +44,7 @@ func (m *Manager) LoadAll() error {
 	if err := m.DB.Order("source DESC").Find(&certs).Error; err != nil {
 		return err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	cache := map[string]*tls.Certificate{}
 	for i := range certs {
 		certPEM, keyPEM, err := m.readCertPEM(&certs[i])
 		if err != nil {
@@ -66,9 +65,12 @@ func (m *Manager) LoadAll() error {
 		}
 		for _, n := range names {
 			cc := c
-			m.cache[strings.ToLower(n)] = &cc
+			cache[strings.ToLower(n)] = &cc
 		}
 	}
+	m.mu.Lock()
+	m.cache = cache
+	m.mu.Unlock()
 	return nil
 }
 
@@ -106,13 +108,6 @@ func (m *Manager) AddManual(domain, certPEM, keyPEM, csrPEM string, tenantID str
 	}
 	id := uuid.New()
 	createdAt := time.Now()
-	if err := m.writeCSRFile(id, csrPEM); err != nil {
-		return err
-	}
-	if err := m.writeCertFiles(id, domain, tenantID, certPEM, keyPEM, issuer, "manual", notBefore, notAfter, createdAt); err != nil {
-		return err
-	}
-	certPath, keyPath := m.certPaths(id)
 	cert := db.Certificate{
 		ID:        id,
 		Domain:    domain,
@@ -120,12 +115,10 @@ func (m *Manager) AddManual(domain, certPEM, keyPEM, csrPEM string, tenantID str
 		NotBefore: notBefore,
 		NotAfter:  notAfter,
 		Source:    "manual",
-		CertPath:  certPath,
-		KeyPath:   keyPath,
+		CertPEM:   certPEM,
+		KeyPEM:    keyPEM,
+		CSRPEM:    strings.TrimSpace(csrPEM),
 		CreatedAt: createdAt,
-	}
-	if strings.TrimSpace(csrPEM) != "" {
-		cert.CSRPath = m.csrPath(id)
 	}
 	if tenantID != "" {
 		if tid, err := uuid.Parse(tenantID); err == nil {
@@ -133,7 +126,6 @@ func (m *Manager) AddManual(domain, certPEM, keyPEM, csrPEM string, tenantID str
 		}
 	}
 	if err := m.DB.Create(&cert).Error; err != nil {
-		m.removeCertFiles(&db.Certificate{ID: id})
 		return err
 	}
 	c, _ := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
@@ -162,8 +154,6 @@ func (m *Manager) Delete(domain string) error {
 	return nil
 }
 
-// DeleteByID removes a certificate, all of its SANs from the cache, and clears
-// any site references so the site does not point to a deleted cert.
 // ForgetDomain removes one label from the SNI cache. Used when a certificate's
 // display domain is changed; SAN mappings remain intact.
 func (m *Manager) ForgetDomain(domain string) {
@@ -175,6 +165,8 @@ func (m *Manager) ForgetDomain(domain string) {
 	m.mu.Unlock()
 }
 
+// DeleteByID removes a certificate, all of its SANs from the cache, and clears
+// any site references so the site does not point to a deleted cert.
 func (m *Manager) DeleteByID(id uuid.UUID) error {
 	var cert db.Certificate
 	if err := m.DB.First(&cert, "id = ?", id).Error; err != nil {
@@ -194,11 +186,7 @@ func (m *Manager) DeleteByID(id uuid.UUID) error {
 	m.mu.Unlock()
 
 	m.DB.Model(&db.Site{}).Where("cert_id = ?", cert.ID).Update("cert_id", nil)
-	if err := m.DB.Delete(&db.Certificate{}, "id = ?", id).Error; err != nil {
-		return err
-	}
-	m.removeCertFiles(&cert)
-	return nil
+	return m.DB.Delete(&db.Certificate{}, "id = ?", id).Error
 }
 
 // Names returns the certificate's SANs plus its display domain.
@@ -285,7 +273,7 @@ func (m *Manager) GenerateSelfSigned(hosts []string) (*tls.Certificate, error) {
 }
 
 // CreateSelfSigned generates a self-signed certificate for the given hosts,
-// stores it in the per-ID file layout and returns the DB record.
+// stores it in the database and returns the DB record.
 func (m *Manager) CreateSelfSigned(hosts []string, validityDays int, keyType, tenantID string) (*db.Certificate, error) {
 	hosts = normalizeSelfSignedHosts(hosts)
 	if len(hosts) == 0 {
@@ -365,10 +353,6 @@ func (m *Manager) CreateSelfSigned(hosts []string, validityDays int, keyType, te
 
 	id := uuid.New()
 	createdAt := time.Now()
-	if err := m.writeCertFiles(id, hosts[0], tenantID, string(certPEM), string(keyPEM), "self-signed", "selfsigned", &notBefore, &notAfter, createdAt); err != nil {
-		return nil, err
-	}
-	certPath, keyPath := m.certPaths(id)
 	cert := &db.Certificate{
 		ID:        id,
 		Domain:    hosts[0],
@@ -376,8 +360,8 @@ func (m *Manager) CreateSelfSigned(hosts []string, validityDays int, keyType, te
 		NotBefore: &notBefore,
 		NotAfter:  &notAfter,
 		Source:    "selfsigned",
-		CertPath:  certPath,
-		KeyPath:   keyPath,
+		CertPEM:   string(certPEM),
+		KeyPEM:    string(keyPEM),
 		CreatedAt: createdAt,
 	}
 	if tenantID != "" {
@@ -386,7 +370,6 @@ func (m *Manager) CreateSelfSigned(hosts []string, validityDays int, keyType, te
 		}
 	}
 	if err := m.DB.Create(cert).Error; err != nil {
-		m.removeCertFiles(cert)
 		return nil, err
 	}
 

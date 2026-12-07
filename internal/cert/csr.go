@@ -5,10 +5,8 @@ import (
 	"encoding/pem"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/inboxes-cig/bastion/internal/db"
 )
 
@@ -35,69 +33,39 @@ func validateCSR(csrPEM string) error {
 	return nil
 }
 
-func (m *Manager) csrPath(id uuid.UUID) string {
-	return filepath.Join(m.manualDir(id), "csr.pem")
-}
-
-func (m *Manager) hasCSRFile(id uuid.UUID) bool {
-	if id == uuid.Nil {
-		return false
-	}
-	_, err := os.Stat(m.csrPath(id))
-	return err == nil
-}
-
-// writeCSRFile stores a validated CSR next to the certificate. An empty value
-// removes an existing CSR file.
-func (m *Manager) writeCSRFile(id uuid.UUID, csrPEM string) error {
-	path := m.csrPath(id)
-	if strings.TrimSpace(csrPEM) == "" {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	if err := validateCSR(csrPEM); err != nil {
-		return err
-	}
-	dir := m.manualDir(id)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return err
-	}
-	if err := os.Chmod(dir, 0o750); err != nil {
-		return err
-	}
-	data := strings.TrimSpace(csrPEM) + "\n"
-	return writeAtomic(path, []byte(data), 0o644)
-}
-
 // HasCSR reports whether a CSR is stored for the certificate.
 func (m *Manager) HasCSR(cert *db.Certificate) bool {
 	if cert == nil {
 		return false
 	}
+	if strings.TrimSpace(cert.CSRPEM) != "" {
+		return true
+	}
 	if cert.CSRPath != "" {
-		if _, err := os.Stat(cert.CSRPath); err == nil {
+		if b, err := os.ReadFile(cert.CSRPath); err == nil && strings.TrimSpace(string(b)) != "" {
 			return true
 		}
 	}
-	return m.hasCSRFile(cert.ID)
+	return false
 }
 
-// ReadCSR returns the stored CSR PEM.
+// ReadCSR returns the stored CSR PEM. Legacy file-backed CSRs are read until
+// MigrateManual imports them.
 func (m *Manager) ReadCSR(cert *db.Certificate) (string, error) {
 	if cert == nil {
 		return "", fmt.Errorf("certificate missing")
 	}
-	path := cert.CSRPath
-	if path == "" {
-		path = m.csrPath(cert.ID)
+	if strings.TrimSpace(cert.CSRPEM) != "" {
+		return cert.CSRPEM, nil
 	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
+	if cert.CSRPath != "" {
+		b, err := os.ReadFile(cert.CSRPath)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
 	}
-	return string(b), nil
+	return "", fmt.Errorf("no CSR stored")
 }
 
 // SetCSR stores or removes the CSR for an existing manual certificate.
@@ -108,16 +76,13 @@ func (m *Manager) SetCSR(cert *db.Certificate, csrPEM string) error {
 	if cert.Source != "manual" {
 		return fmt.Errorf("only manual certificates can store a CSR")
 	}
-	if err := m.writeCSRFile(cert.ID, csrPEM); err != nil {
+	if err := validateCSR(csrPEM); err != nil {
 		return err
 	}
-	if strings.TrimSpace(csrPEM) == "" {
-		cert.CSRPath = ""
-	} else {
-		cert.CSRPath = m.csrPath(cert.ID)
-	}
-	if err := m.DB.Model(cert).Update("csr_path", cert.CSRPath).Error; err != nil {
-		return err
-	}
-	return m.UpdateMeta(cert)
+	cert.CSRPEM = strings.TrimSpace(csrPEM)
+	cert.CSRPath = ""
+	return m.DB.Model(cert).Updates(map[string]interface{}{
+		"csr_pem":  cert.CSRPEM,
+		"csr_path": "",
+	}).Error
 }

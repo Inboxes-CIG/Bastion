@@ -15,8 +15,9 @@ import (
 )
 
 type CertHandler struct {
-	DB    *gorm.DB
-	Certs *cert.Manager
+	DB       *gorm.DB
+	Certs    *cert.Manager
+	IsMaster bool
 }
 
 type certRequest struct {
@@ -29,7 +30,7 @@ type certRequest struct {
 
 func (h *CertHandler) List(c *gin.Context) {
 	var certs []db.Certificate
-	q := tenantScoped(c, h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, email, csr_path, created_at"), "tenant_id")
+	q := tenantScoped(c, h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, email, csr_pem, csr_path, created_at"), "tenant_id")
 	if err := q.Find(&certs).Error; err != nil {
 		InternalError(c, err.Error())
 		return
@@ -169,7 +170,7 @@ func (h *CertHandler) Update(c *gin.Context) {
 		InternalError(c, err.Error())
 		return
 	}
-	if cert.Source == "manual" && cert.CertPath != "" {
+	if cert.Source == "manual" {
 		if err := h.Certs.UpdateMeta(&cert); err != nil {
 			InternalError(c, err.Error())
 			return
@@ -202,6 +203,10 @@ type issueRequest struct {
 }
 
 func (h *CertHandler) Issue(c *gin.Context) {
+	if !h.IsMaster {
+		Forbidden(c, "Let's Encrypt issuance and renewal run on the master instance only")
+		return
+	}
 	var req issueRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		BadRequest(c, err.Error())
@@ -411,7 +416,7 @@ func (h *CertHandler) Get(c *gin.Context) {
 		return
 	}
 	var cert db.Certificate
-	if err := h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, email, csr_path, created_at").First(&cert, "id = ?", id).Error; err != nil {
+	if err := h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, email, csr_pem, csr_path, created_at").First(&cert, "id = ?", id).Error; err != nil {
 		NotFound(c, "cert not found")
 		return
 	}

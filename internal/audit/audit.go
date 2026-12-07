@@ -46,8 +46,9 @@ func SetDetail(c *gin.Context, detail string) {
 	c.Set("audit_detail", detail)
 }
 
-// Middleware records mutating API requests into the audit log.
-func Middleware(d *gorm.DB) gin.HandlerFunc {
+// Middleware records mutating API requests into the audit log. The worker
+// name is stored so entries from multiple instances can be told apart.
+func Middleware(d *gorm.DB, workerName string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 		method := c.Request.Method
@@ -90,6 +91,7 @@ func Middleware(d *gorm.DB) gin.HandlerFunc {
 			Path:      path,
 			Status:    c.Writer.Status(),
 			IP:        c.ClientIP(),
+			Worker:    workerName,
 			CreatedAt: time.Now(),
 		}
 		if v, ok := c.Get("audit_detail"); ok {

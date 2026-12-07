@@ -17,27 +17,52 @@ Options:
   --hostname <fqdn>          Admin hostname (also used for the self-signed cert)
   --admin-email <email>      Initial superadmin email
   --admin-password <pass>    Initial superadmin password (empty = generate)
+  --worker                   Install as worker (no local PostgreSQL)
+  --db-url <url>             PostgreSQL URL of the master database (worker)
+  --master <host>            Master host for access-log forwarding (worker)
+  --jwt-secret <secret>      Shared JWT secret from the master (worker)
+  --session-secret <secret>  Shared session secret from the master (worker)
+  --secrets-file <path>      Read JWT_SECRET/SESSION_SECRET from this file
   -h, --help                 Show this help
 
 Environment variables:
-  BASTION_HOSTNAME, BASTION_ADMIN_EMAIL, BASTION_ADMIN_PASSWORD
+  BASTION_HOSTNAME, BASTION_ADMIN_EMAIL, BASTION_ADMIN_PASSWORD,
+  BASTION_WORKER, BASTION_DB_URL, BASTION_MASTER,
+  BASTION_JWT_SECRET, BASTION_SESSION_SECRET
 
 If an option is omitted and a terminal is available, the installer asks
 everything up front, before packages are installed, and prints a summary at
 the end. A manually entered password is asked twice and never written to the
 journal; only auto-generated passwords are logged once by Bastion on first
 start.
+
+Worker mode needs the master PostgreSQL to accept remote connections
+(listen_addresses, pg_hba.conf, firewall 5432) and TCP 5140 for the rsyslog
+access-log forwarding. The JWT and session secrets must match the master:
+copy /etc/bastion/.secrets.env from the master and pass --secrets-file.
 EOF
 }
 
 HOSTNAME_OPT=""
 ADMIN_EMAIL_OPT=""
 ADMIN_PASSWORD_OPT=""
+WORKER_MODE="${BASTION_WORKER:-0}"
+DB_URL_OPT="${BASTION_DB_URL:-}"
+MASTER_OPT="${BASTION_MASTER:-}"
+JWT_SECRET_OPT="${BASTION_JWT_SECRET:-}"
+SESSION_SECRET_OPT="${BASTION_SESSION_SECRET:-}"
+SECRETS_FILE_OPT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --hostname) HOSTNAME_OPT="${2:-}"; shift 2 ;;
     --admin-email) ADMIN_EMAIL_OPT="${2:-}"; shift 2 ;;
     --admin-password) ADMIN_PASSWORD_OPT="${2:-}"; shift 2 ;;
+    --worker) WORKER_MODE=1; shift ;;
+    --db-url) DB_URL_OPT="${2:-}"; shift 2 ;;
+    --master) MASTER_OPT="${2:-}"; shift 2 ;;
+    --jwt-secret) JWT_SECRET_OPT="${2:-}"; shift 2 ;;
+    --session-secret) SESSION_SECRET_OPT="${2:-}"; shift 2 ;;
+    --secrets-file) SECRETS_FILE_OPT="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1"; usage; exit 1 ;;
   esac
@@ -45,6 +70,7 @@ done
 HOSTNAME_OPT="${HOSTNAME_OPT:-${BASTION_HOSTNAME:-}}"
 ADMIN_EMAIL_OPT="${ADMIN_EMAIL_OPT:-${BASTION_ADMIN_EMAIL:-}}"
 ADMIN_PASSWORD_OPT="${ADMIN_PASSWORD_OPT:-${BASTION_ADMIN_PASSWORD:-}}"
+case "$WORKER_MODE" in 1|true|yes) WORKER_MODE=1 ;; *) WORKER_MODE=0 ;; esac
 
 normalize_host() {
   printf '%s' "$1" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#/.*$##; s/[[:space:]]//g; s/"//g' | sed "s/'//g"
@@ -199,15 +225,66 @@ if [ "$EXISTING_INSTALL" -eq 0 ]; then
     echo "Admin password: wird automatisch generiert (siehe Journal)"
   fi
 fi
+if [ "$WORKER_MODE" = "1" ]; then
+  echo "Worker-Modus: es wird kein lokales PostgreSQL installiert. Die Admin-Konto-Angaben werden ignoriert."
+  if [ -z "$DB_URL_OPT" ] && can_prompt; then
+    ask "PostgreSQL-URL der Master-Datenbank" "postgres://waf:PASSWORT@MASTER:5432/waf?sslmode=disable"
+    DB_URL_OPT="$ASK_REPLY"
+  fi
+  if [ -z "$DB_URL_OPT" ]; then
+    echo "ERROR: --db-url (oder BASTION_DB_URL) ist im Worker-Modus erforderlich." >&2
+    exit 1
+  fi
+  if [ -n "$SECRETS_FILE_OPT" ] && [ -f "$SECRETS_FILE_OPT" ]; then
+    # shellcheck disable=SC1090
+    . "$SECRETS_FILE_OPT" || true
+    [ -n "$JWT_SECRET_OPT" ] || JWT_SECRET_OPT="${JWT_SECRET:-}"
+    [ -n "$SESSION_SECRET_OPT" ] || SESSION_SECRET_OPT="${SESSION_SECRET:-}"
+  fi
+  if [ -z "$JWT_SECRET_OPT" ] && can_prompt; then
+    ask_secret "JWT_SECRET des Masters (aus /etc/bastion/.secrets.env)"
+    JWT_SECRET_OPT="$ASK_REPLY"
+  fi
+  if [ -z "$SESSION_SECRET_OPT" ] && can_prompt; then
+    ask_secret "SESSION_SECRET des Masters (aus /etc/bastion/.secrets.env)"
+    SESSION_SECRET_OPT="$ASK_REPLY"
+  fi
+  if [ -z "$JWT_SECRET_OPT" ] || [ -z "$SESSION_SECRET_OPT" ]; then
+    echo "ERROR: JWT_SECRET und SESSION_SECRET des Masters sind erforderlich," >&2
+    echo "       damit Logins auf allen Workern funktionieren." >&2
+    exit 1
+  fi
+  if [ -z "$MASTER_OPT" ]; then
+    MASTER_OPT=$(printf '%s' "$DB_URL_OPT" | sed -E 's#^[a-z+]+://([^@/]*@)?([^:/?]+).*#\2#')
+  fi
+  # rsyslog wants a bare hostname or IP, no scheme, path or port.
+  MASTER_OPT=$(printf '%s' "$MASTER_OPT" | sed -E 's#^[a-z+]+://##; s#/.*$##; s#:[0-9]+$##')
+  if [ -z "$MASTER_OPT" ]; then
+    echo "ERROR: --master (oder BASTION_MASTER) konnte nicht ermittelt werden." >&2
+    exit 1
+  fi
+  echo "Master: $MASTER_OPT (Access-Logs per rsyslog, TCP 5140)"
+fi
+
 echo "Starting installation..."
 
 if command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq
-  apt-get install -y -qq postgresql postgresql-contrib curl iproute2 openssl cron
+  if [ "$WORKER_MODE" = "1" ]; then
+    apt-get install -y -qq curl iproute2 openssl cron rsyslog
+  else
+    apt-get install -y -qq postgresql postgresql-contrib curl iproute2 openssl cron rsyslog
+  fi
 fi
 
 if ! id -u "$APP_USER" >/dev/null 2>&1; then
   useradd -r -s /usr/sbin/nologin -d /opt/bastion -m "$APP_USER"
+fi
+
+# rsyslog forwards access logs from workers to the master; it must be able to
+# read the 0640 files written by the bastion service user.
+if id -u syslog >/dev/null 2>&1; then
+  usermod -aG "$APP_USER" syslog 2>/dev/null || true
 fi
 
 mkdir -p /opt/bastion/bin "$CONFIG_DIR" "$DATA_DIR"/{certs,geoip,data,logs}
@@ -291,18 +368,20 @@ fi
 
 # --- Config ---
 if [ ! -f "$CONFIG_DIR/config.yaml" ]; then
-  DB_PASS=$(openssl rand -hex 24)
-  JWT_SECRET=$(openssl rand -hex 32)
-  SESSION_SECRET=$(openssl rand -hex 32)
-  cat > "$CONFIG_DIR/config.yaml" <<EOF
+  if [ "$WORKER_MODE" = "1" ]; then
+    JWT_SECRET="$JWT_SECRET_OPT"
+    SESSION_SECRET="$SESSION_SECRET_OPT"
+    cat > "$CONFIG_DIR/config.yaml" <<EOF
 server:
   http_addr: ":80"
   https_addr: ":443"
   api_addr: "127.0.0.1:8080"
   admin_hosts:
     - "${HOSTNAME_VALUE}"
+  worker_name: "${HOSTNAME_VALUE}"
+  master: false
 database:
-  url: "postgres://waf:${DB_PASS}@localhost:5432/waf?sslmode=disable"
+  url: "${DB_URL_OPT}"
 auth:
   jwt_secret: "${JWT_SECRET}"
   session_secret: "${SESSION_SECRET}"
@@ -331,9 +410,55 @@ security:
     threshold: 50
     window_seconds: 600
 EOF
+  else
+    DB_PASS=$(openssl rand -hex 24)
+    JWT_SECRET=$(openssl rand -hex 32)
+    SESSION_SECRET=$(openssl rand -hex 32)
+    cat > "$CONFIG_DIR/config.yaml" <<EOF
+server:
+  http_addr: ":80"
+  https_addr: ":443"
+  api_addr: "127.0.0.1:8080"
+  admin_hosts:
+    - "${HOSTNAME_VALUE}"
+  worker_name: "${HOSTNAME_VALUE}"
+  master: true
+database:
+  url: "postgres://waf:${DB_PASS}@localhost:5432/waf?sslmode=disable"
+auth:
+  jwt_secret: "${JWT_SECRET}"
+  session_secret: "${SESSION_SECRET}"
+certs:
+  storage_dir: "${DATA_DIR}/certs"
+geoip:
+  db_path: "${DATA_DIR}/geoip/dbip-country-lite.mmdb"
+crowdsec:
+  enabled: true
+  lapi_url: "http://127.0.0.1:8081"
+  api_key: "${CROWDSEC_KEY}"
+  refresh_seconds: 30
+logging:
+  dir: "${DATA_DIR}/logs"
+  aggregate_dir: "${DATA_DIR}/logs/aggregated"
+  max_memory: 10000
+  retention_days: 30
+cache:
+  enabled: true
+  ttl_seconds: 60
+  max_entries: 500
+  max_object_kb: 256
+  max_total_mb: 64
+security:
+  auto_ban_404:
+    enabled: true
+    threshold: 50
+    window_seconds: 600
+EOF
+  fi
   chmod 640 "$CONFIG_DIR/config.yaml"
   chown root:"$APP_USER" "$CONFIG_DIR/config.yaml"
   cat > "$CONFIG_DIR/.secrets.env" <<EOF
+DB_URL='$DB_URL_OPT'
 DB_PASS=$DB_PASS
 JWT_SECRET=$JWT_SECRET
 SESSION_SECRET=$SESSION_SECRET
@@ -347,9 +472,13 @@ else
 fi
 
 # --- Database ---
-systemctl enable --now postgresql
-source "$CONFIG_DIR/.secrets.env"
-sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL
+FRESH_ADMIN=0
+if [ "$WORKER_MODE" = "1" ]; then
+  echo "Worker-Modus: lokale Datenbank wird übersprungen (Master-DB: $MASTER_OPT)."
+else
+  systemctl enable --now postgresql
+  source "$CONFIG_DIR/.secrets.env"
+  sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL
 DO \$\$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'waf') THEN
@@ -358,18 +487,18 @@ BEGIN
 END
 \$\$;
 SQL
-if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='waf'" | grep -q 1; then
-  sudo -u postgres createdb -O waf waf
-fi
+  if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='waf'" | grep -q 1; then
+    sudo -u postgres createdb -O waf waf
+  fi
 
-# --- Initial admin (fresh database only) ---
-FRESH_ADMIN=0
-USERS_TABLE=$(sudo -u postgres psql -d waf -tAc "SELECT to_regclass('public.users')" 2>/dev/null | tr -d '[:space:]' || true)
-if [ -z "$USERS_TABLE" ]; then
-  FRESH_ADMIN=1
-else
-  USER_COUNT=$(sudo -u postgres psql -d waf -tAc "SELECT count(*) FROM users WHERE deleted_at IS NULL" 2>/dev/null | tr -d '[:space:]' || true)
-  [ "$USER_COUNT" = "0" ] && FRESH_ADMIN=1
+  # --- Initial admin (fresh database only) ---
+  USERS_TABLE=$(sudo -u postgres psql -d waf -tAc "SELECT to_regclass('public.users')" 2>/dev/null | tr -d '[:space:]' || true)
+  if [ -z "$USERS_TABLE" ]; then
+    FRESH_ADMIN=1
+  else
+    USER_COUNT=$(sudo -u postgres psql -d waf -tAc "SELECT count(*) FROM users WHERE deleted_at IS NULL" 2>/dev/null | tr -d '[:space:]' || true)
+    [ "$USER_COUNT" = "0" ] && FRESH_ADMIN=1
+  fi
 fi
 
 if [ "$FRESH_ADMIN" -eq 1 ]; then
@@ -410,6 +539,61 @@ chmod +x /usr/local/bin/bastion-geoip-update.sh
 if [ ! -f "$DATA_DIR/geoip/dbip-country-lite.mmdb" ]; then
   /usr/local/bin/bastion-geoip-update.sh 2>/dev/null || true
 fi
+
+# --- Access-log aggregation (rsyslog) ---
+# Ubuntu's rsyslog AppArmor profile only allows reads/writes below /var/log and
+# a few other paths, so allow the Bastion log directory explicitly.
+if [ -d /etc/apparmor.d ]; then
+  mkdir -p /etc/apparmor.d/local
+  AA_LOCAL=/etc/apparmor.d/local/usr.sbin.rsyslogd
+  if ! grep -q "/var/lib/bastion/logs" "$AA_LOCAL" 2>/dev/null; then
+    cat >> "$AA_LOCAL" <<'AA'
+# Bastion: read the local access log and write the aggregated copy.
+/var/lib/bastion/logs/ r,
+/var/lib/bastion/logs/** rwk,
+AA
+  fi
+  if command -v apparmor_parser >/dev/null 2>&1; then
+    apparmor_parser -r /etc/apparmor.d/usr.sbin.rsyslogd 2>/dev/null || true
+  fi
+fi
+
+if [ "$WORKER_MODE" = "1" ]; then
+  cat > /etc/rsyslog.d/49-bastion.conf <<RSYSLOG
+# Forward Bastion access logs to the master. The JSON line already contains
+# the worker name, so the master can tell the sources apart.
+module(load="imfile")
+template(name="BastionLine" type="string" string="%msg%\n")
+ruleset(name="bastion_forward") {
+  action(type="omfwd" target="${MASTER_OPT}" port="5140" protocol="tcp" template="BastionLine"
+         queue.type="LinkedList" queue.filename="bastion_fwd" queue.saveOnShutdown="on"
+         queue.maxDiskSpace="512m" action.resumeRetryCount="-1")
+}
+input(type="imfile" File="${DATA_DIR}/logs/access-*.jsonl" Tag="bastion-access"
+      ruleset="bastion_forward" readMode="2")
+RSYSLOG
+else
+  mkdir -p "$DATA_DIR/logs/aggregated"
+  chown "$APP_USER:$APP_USER" "$DATA_DIR/logs/aggregated"
+  # Group-writable so the rsyslog user (member of the bastion group) can
+  # create the daily files; they are created 0640 with group bastion.
+  chmod 775 "$DATA_DIR/logs/aggregated"
+  cat > /etc/rsyslog.d/49-bastion.conf <<'RSYSLOG'
+# Receive access logs from all Bastion workers and append them to the same
+# daily file the master itself writes (0660 so both sides can append).
+global(umask="0000")
+module(load="imtcp")
+template(name="BastionDaily" type="string" string="/var/lib/bastion/logs/aggregated/access-%$YEAR%-%$MONTH%-%$DAY%.jsonl")
+template(name="BastionLine" type="string" string="%msg%\n")
+ruleset(name="bastion_logs") {
+  action(type="omfile" dynaFile="BastionDaily" template="BastionLine"
+         fileCreateMode="0660" fileGroup="bastion" dirCreateMode="0755")
+}
+input(type="imtcp" port="5140" ruleset="bastion_logs")
+RSYSLOG
+fi
+systemctl enable rsyslog >/dev/null 2>&1 || true
+systemctl restart rsyslog 2>/dev/null || echo "WARN: rsyslog konnte nicht neu gestartet werden." >&2
 
 # --- systemd ---
 if [ -f "$SRC_DIR/systemd/bastion.service" ]; then
@@ -474,6 +658,24 @@ else
   rm -f "$CONFIG_DIR/initial-admin"
 fi
 
+# --- Daily backup (master only) ---
+# The cron job only triggers "bastion backup tick"; the configured time and
+# retention are read from the shared database, so the GUI can change them.
+if [ "$WORKER_MODE" = "1" ]; then
+  rm -f /etc/cron.d/bastion-backup
+else
+  mkdir -p "$DATA_DIR/backups"
+  chown "$APP_USER:$APP_USER" "$DATA_DIR/backups"
+  chmod 750 "$DATA_DIR/backups"
+  cat > /etc/cron.d/bastion-backup <<'CRON'
+# Bastion daily backup. The schedule is configured in the GUI (database).
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/10 * * * * root /opt/bastion/bin/bastion backup tick >> /var/log/bastion-backup.log 2>&1
+CRON
+  chmod 644 /etc/cron.d/bastion-backup
+fi
+
 # Install the GeoIP refresh job. `crontab -l` fails when no crontab exists yet;
 # with `set -e` that would abort the subshell and silently install an empty
 # crontab (observed on fresh systems), so tolerate the failure explicitly.
@@ -488,6 +690,16 @@ fi
 
 echo
 echo "=== Bastion installation complete ==="
+if [ "$WORKER_MODE" = "1" ]; then
+  echo "Mode: worker (shared database on $MASTER_OPT, no local PostgreSQL)"
+  echo "Access logs are forwarded to the master via rsyslog (TCP 5140)."
+  echo "Let's Encrypt issuance and renewal run on the master only."
+else
+  echo "Mode: master"
+  echo "Access logs are aggregated under $DATA_DIR/logs/aggregated."
+  echo "Daily backup: $DATA_DIR/backups (time configured in the GUI)."
+  echo "Workers need JWT_SECRET/SESSION_SECRET from $CONFIG_DIR/.secrets.env."
+fi
 echo "Admin hostname: $HOSTNAME_VALUE"
 if [ "$FRESH_ADMIN" -eq 1 ] && [ -n "$ADMIN_EMAIL_VALUE" ]; then
   echo "Admin user: $ADMIN_EMAIL_VALUE"

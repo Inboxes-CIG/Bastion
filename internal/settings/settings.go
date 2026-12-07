@@ -4,11 +4,20 @@ import (
 	"encoding/json"
 	"log"
 	"os"
-	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/inboxes-cig/bastion/internal/db"
+	"gorm.io/gorm"
+)
+
+const (
+	keyNotifications = "notifications"
+	keySecurity      = "security"
+	keyBackup        = "backup"
 )
 
 // Notifications is the global SMTP configuration plus defaults for
@@ -106,36 +115,175 @@ type Security struct {
 	BadBehavior BadBehavior `json:"bad_behavior"`
 }
 
+// Backup controls the daily backup job that the installer schedules on the
+// master. Time is local server time in 24h "HH:MM" format.
+type Backup struct {
+	Enabled  bool   `json:"enabled"`
+	Time     string `json:"time"`
+	KeepDays int    `json:"keep_days"`
+}
+
+func (b *Backup) normalize() {
+	if _, _, ok := ParseClock(b.Time); !ok {
+		b.Time = "03:00"
+	}
+	b.Time = formatClock(b.Time)
+	if b.KeepDays <= 0 {
+		b.KeepDays = 14
+	}
+	if b.KeepDays > 365 {
+		b.KeepDays = 365
+	}
+}
+
+// ParseClock parses an "HH:MM" string and reports whether it is valid.
+func ParseClock(s string) (hour, minute int, ok bool) {
+	parts := strings.Split(strings.TrimSpace(s), ":")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	h, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	m, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, 0, false
+	}
+	return h, m, true
+}
+
+func formatClock(s string) string {
+	h, m, ok := ParseClock(s)
+	if !ok {
+		return "03:00"
+	}
+	return twoDigits(h) + ":" + twoDigits(m)
+}
+
+func twoDigits(n int) string {
+	if n < 10 {
+		return "0" + strconv.Itoa(n)
+	}
+	return strconv.Itoa(n)
+}
+
 type Config struct {
 	Notifications Notifications `json:"notifications"`
 	Security      Security      `json:"security"`
+	Backup        Backup        `json:"backup"`
 }
 
+// Store keeps the cluster-wide settings in the SystemSetting table so every
+// worker sees the same values. It reads through to an in-memory cache.
 type Store struct {
 	mu             sync.RWMutex
 	cfg            Config
-	path           string
 	hasBadBehavior bool
+	hasBackup      bool
+
+	legacyPath string
+	load       func(key string) (string, bool)
+	save       func(key, value string) error
 }
 
-func New(path string) *Store {
-	s := &Store{path: path}
-	if path != "" {
-		if b, err := os.ReadFile(path); err == nil {
-			var c Config
-			if err := json.Unmarshal(b, &c); err == nil {
-				s.cfg = c
-			} else {
-				log.Printf("settings: parse %s: %v", path, err)
+// New creates the store. A non-empty legacyPath points at the old
+// /var/lib/bastion/settings.json, which is imported once and then deleted.
+func New(d *gorm.DB, legacyPath string) *Store {
+	var load func(string) (string, bool)
+	var save func(string, string) error
+	if d != nil {
+		load = func(key string) (string, bool) {
+			var row db.SystemSetting
+			if err := d.First(&row, "key = ?", key).Error; err != nil {
+				return "", false
+			}
+			return row.Value, true
+		}
+		save = func(key, value string) error {
+			return d.Save(&db.SystemSetting{Key: key, Value: value}).Error
+		}
+	}
+	return newStore(load, save, legacyPath)
+}
+
+func newStore(load func(string) (string, bool), save func(string, string) error, legacyPath string) *Store {
+	s := &Store{load: load, save: save, legacyPath: legacyPath}
+	s.reload()
+	return s
+}
+
+func (s *Store) reload() {
+	loadedNotifications := false
+	loadedSecurity := false
+	if s.load != nil {
+		loadedNotifications = s.loadJSON(keyNotifications, &s.cfg.Notifications)
+		loadedSecurity = s.loadJSON(keySecurity, &s.cfg.Security)
+		if loadedSecurity {
+			s.hasBadBehavior = true
+		}
+		s.hasBackup = s.loadJSON(keyBackup, &s.cfg.Backup)
+	}
+	if !loadedNotifications && !loadedSecurity {
+		s.migrateLegacy()
+	}
+	s.cfg.Notifications.normalize()
+	s.cfg.Security.BadBehavior.normalize()
+	s.cfg.Backup.normalize()
+}
+
+func (s *Store) loadJSON(key string, dst interface{}) bool {
+	if s.load == nil {
+		return false
+	}
+	raw, ok := s.load(key)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return false
+	}
+	if err := json.Unmarshal([]byte(raw), dst); err != nil {
+		log.Printf("settings: parse %s: %v", key, err)
+		return false
+	}
+	return true
+}
+
+// migrateLegacy imports the old file-based settings once. The file is removed
+// only after all values have been written to the database.
+func (s *Store) migrateLegacy() {
+	if s.legacyPath == "" {
+		return
+	}
+	b, err := os.ReadFile(s.legacyPath)
+	if err != nil {
+		return
+	}
+	var legacy Config
+	if err := json.Unmarshal(b, &legacy); err != nil {
+		log.Printf("settings: parse %s: %v", s.legacyPath, err)
+		return
+	}
+	legacy.Notifications.normalize()
+	legacy.Security.BadBehavior.normalize()
+	s.cfg.Notifications = legacy.Notifications
+	s.cfg.Security = legacy.Security
+	bb := legacy.Security.BadBehavior
+	s.hasBadBehavior = bb.Enabled || len(bb.Statuses) > 0 || bb.Threshold > 0 ||
+		bb.WindowSeconds > 0 || bb.FirstBan != "" || bb.SecondBan != ""
+
+	if s.save != nil {
+		if err := s.saveValue(keyNotifications, s.cfg.Notifications); err != nil {
+			log.Printf("settings: migrate notifications: %v", err)
+			return
+		}
+		if s.hasBadBehavior {
+			if err := s.saveValue(keySecurity, s.cfg.Security); err != nil {
+				log.Printf("settings: migrate security: %v", err)
+				return
 			}
 		}
 	}
-	bb := s.cfg.Security.BadBehavior
-	s.hasBadBehavior = bb.Enabled || len(bb.Statuses) > 0 || bb.Threshold > 0 ||
-		bb.WindowSeconds > 0 || bb.FirstBan != "" || bb.SecondBan != ""
-	s.cfg.Notifications.normalize()
-	s.cfg.Security.BadBehavior.normalize()
-	return s
+	if err := os.Remove(s.legacyPath); err != nil && !os.IsNotExist(err) {
+		log.Printf("settings: remove legacy %s: %v", s.legacyPath, err)
+		return
+	}
+	log.Printf("settings: migrated %s into the database", s.legacyPath)
 }
 
 // EnsureBadBehavior installs defaults when no bad-behavior settings have been
@@ -149,10 +297,10 @@ func (s *Store) EnsureBadBehavior(def BadBehavior) error {
 		s.hasBadBehavior = true
 	}
 	s.mu.Unlock()
-	if changed {
-		return s.persist()
+	if !changed {
+		return nil
 	}
-	return nil
+	return s.persistKey(keySecurity)
 }
 
 func copyStrings(in []string) []string {
@@ -171,12 +319,59 @@ func (s *Store) Get() Config {
 	return c
 }
 
+// Refresh reloads the cached settings from the database. Every worker calls it
+// periodically so changes made through another instance become visible.
+func (s *Store) Refresh() {
+	if s.load == nil {
+		return
+	}
+	var n Notifications
+	var sec Security
+	var b Backup
+	okN := s.loadJSON(keyNotifications, &n)
+	okS := s.loadJSON(keySecurity, &sec)
+	okB := s.loadJSON(keyBackup, &b)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if okN {
+		s.cfg.Notifications = n
+	}
+	if okS {
+		s.cfg.Security = sec
+		s.hasBadBehavior = true
+	}
+	if okB {
+		s.cfg.Backup = b
+		s.hasBackup = true
+	}
+	s.cfg.Notifications.normalize()
+	s.cfg.Security.BadBehavior.normalize()
+	s.cfg.Backup.normalize()
+}
+
+// EnsureBackup stores the default schedule when none has been saved yet.
+func (s *Store) EnsureBackup(def Backup) error {
+	s.mu.Lock()
+	changed := !s.hasBackup
+	if changed {
+		def.normalize()
+		s.cfg.Backup = def
+		s.hasBackup = true
+	}
+	s.mu.Unlock()
+	if !changed {
+		return nil
+	}
+	return s.persistKey(keyBackup)
+}
+
 func (s *Store) UpdateNotifications(n Notifications) error {
 	n.normalize()
 	s.mu.Lock()
 	s.cfg.Notifications = n
 	s.mu.Unlock()
-	return s.persist()
+	return s.persistKey(keyNotifications)
 }
 
 func (s *Store) UpdateBadBehavior(b BadBehavior) error {
@@ -185,29 +380,46 @@ func (s *Store) UpdateBadBehavior(b BadBehavior) error {
 	s.cfg.Security.BadBehavior = b
 	s.hasBadBehavior = true
 	s.mu.Unlock()
-	return s.persist()
+	return s.persistKey(keySecurity)
 }
 
-func (s *Store) persist() error {
+func (s *Store) UpdateBackup(b Backup) error {
+	b.normalize()
+	s.mu.Lock()
+	s.cfg.Backup = b
+	s.hasBackup = true
+	s.mu.Unlock()
+	return s.persistKey(keyBackup)
+}
+
+func (s *Store) persistKey(key string) error {
 	s.mu.RLock()
-	b, err := json.MarshalIndent(s.cfg, "", "  ")
+	var v interface{}
+	switch key {
+	case keyNotifications:
+		v = s.cfg.Notifications
+	case keySecurity:
+		v = s.cfg.Security
+	case keyBackup:
+		v = s.cfg.Backup
+	default:
+		s.mu.RUnlock()
+		return nil
+	}
 	s.mu.RUnlock()
+	if s.save == nil {
+		return nil
+	}
+	return s.saveValue(key, v)
+}
+
+func (s *Store) saveValue(key string, v interface{}) error {
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	if s.path == "" {
+	if s.save == nil {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o750); err != nil {
-		return err
-	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return s.save(key, string(b))
 }

@@ -1,9 +1,6 @@
 package settings
 
-import (
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestBadBehaviorDefaults(t *testing.T) {
 	var b BadBehavior
@@ -22,13 +19,16 @@ func TestBadBehaviorDefaults(t *testing.T) {
 }
 
 func TestEnsureBadBehavior(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "settings.json")
-	s := New(path)
+	s, kv := newMemoryStore()
 	def := BadBehavior{Enabled: true, Statuses: []int{401, 404}, Threshold: 7, WindowSeconds: 120, FirstBan: "5m", SecondBan: "2h"}
 	if err := s.EnsureBadBehavior(def); err != nil {
 		t.Fatal(err)
 	}
-	got := New(path).Get().Security.BadBehavior
+	got := newStore(
+		func(key string) (string, bool) { v, ok := kv[key]; return v, ok },
+		func(key, value string) error { kv[key] = value; return nil },
+		"",
+	).Get().Security.BadBehavior
 	if !got.Enabled || got.Threshold != 7 || got.WindowSeconds != 120 || got.FirstBan != "5m" {
 		t.Fatalf("reloaded = %+v", got)
 	}

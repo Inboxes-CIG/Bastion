@@ -6,7 +6,7 @@ import (
 )
 
 func TestTopStatsSince(t *testing.T) {
-	l := NewWithPersistence(t.TempDir(), 100, 30)
+	l := NewWithPersistence(t.TempDir(), "", 100, 30)
 	now := time.Now()
 	add := func(ip, domain, reason, ua string, blocked bool) {
 		l.Record(Entry{

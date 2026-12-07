@@ -28,6 +28,8 @@ type Service struct {
 	Settings *settings.Store
 	Send     func(cfg settings.Notifications, to []string, subject, body string) error
 	Now      func() time.Time
+	// Leader runs fn only on the elected worker. Nil means "run always".
+	Leader func(fn func())
 }
 
 func New(database *gorm.DB, certs *cert.Manager, store *settings.Store) *Service {
@@ -48,16 +50,27 @@ func (s *Service) Run(interval, initial time.Duration) {
 	if initial > 0 {
 		time.Sleep(initial)
 	}
-	if _, err := s.Check(); err != nil {
-		log.Printf("cert notify: %v", err)
-	}
+	s.runCheck()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for range ticker.C {
+		s.runCheck()
+	}
+}
+
+// runCheck executes Check on the leader worker only. The API's manual "check
+// now" action calls Check directly and is not gated.
+func (s *Service) runCheck() {
+	check := func() {
 		if _, err := s.Check(); err != nil {
 			log.Printf("cert notify: %v", err)
 		}
 	}
+	if s.Leader != nil {
+		s.Leader(check)
+		return
+	}
+	check()
 }
 
 // Check scans all certificates and sends one notification per certificate and

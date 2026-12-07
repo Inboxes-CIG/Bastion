@@ -16,6 +16,8 @@ type Config struct {
 		CORSOrigins    []string `yaml:"cors_origins"`
 		HTTP3          *bool    `yaml:"http3"`
 		TrustedProxies []string `yaml:"trusted_proxies"`
+		WorkerName     string   `yaml:"worker_name"`
+		Master         *bool    `yaml:"master"`
 	} `yaml:"server"`
 	Database struct {
 		URL string `yaml:"url"`
@@ -38,6 +40,7 @@ type Config struct {
 	} `yaml:"crowdsec"`
 	Logging struct {
 		Dir           string `yaml:"dir"`
+		AggregateDir  string `yaml:"aggregate_dir"`
 		MaxMemory     int    `yaml:"max_memory"`
 		RetentionDays int    `yaml:"retention_days"`
 	} `yaml:"logging"`
@@ -88,6 +91,12 @@ func Load(path string) (*Config, error) {
 	if c.Logging.Dir == "" {
 		c.Logging.Dir = "/var/lib/bastion/logs"
 	}
+	// The master installer creates this directory and configures rsyslog to
+	// aggregate every worker's access log here. It is only used when present,
+	// so workers without the shared directory keep reading their local logs.
+	if c.Logging.AggregateDir == "" {
+		c.Logging.AggregateDir = "/var/lib/bastion/logs/aggregated"
+	}
 	if c.Logging.MaxMemory == 0 {
 		c.Logging.MaxMemory = 10000
 	}
@@ -110,6 +119,13 @@ func Load(path string) (*Config, error) {
 		c.Security.WAF.ScanBodyKB = 64
 	}
 	return &c, nil
+}
+
+// IsMaster reports whether this instance owns Let's Encrypt issuance, the
+// ACME HTTP-01 challenge and the backup cron job. Defaults to true so existing
+// single-instance deployments keep working without a config change.
+func (c *Config) IsMaster() bool {
+	return c.Server.Master == nil || *c.Server.Master
 }
 
 func (c *Config) Validate() error {
