@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -456,6 +457,13 @@ func copyTree(src, dst string) error {
 	}
 	return filepath.Walk(src, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
+			// A manual backup triggered from the GUI runs as the unprivileged
+			// bastion user. Unreadable files (e.g. root-only leftovers in
+			// /etc/bastion) must not abort the whole archive.
+			if os.IsPermission(err) {
+				log.Printf("backup: skip %s: %v", path, err)
+				return nil
+			}
 			return err
 		}
 		rel, err := filepath.Rel(src, path)
@@ -464,9 +472,23 @@ func copyTree(src, dst string) error {
 		}
 		target := filepath.Join(dst, rel)
 		if fi.IsDir() {
-			return os.MkdirAll(target, fi.Mode().Perm())
+			if err := os.MkdirAll(target, fi.Mode().Perm()); err != nil {
+				if os.IsPermission(err) {
+					log.Printf("backup: skip directory %s: %v", path, err)
+					return filepath.SkipDir
+				}
+				return err
+			}
+			return nil
 		}
-		return copyFile(path, target, fi.Mode().Perm())
+		if err := copyFile(path, target, fi.Mode().Perm()); err != nil {
+			if os.IsPermission(err) {
+				log.Printf("backup: skip file %s: %v", path, err)
+				return nil
+			}
+			return err
+		}
+		return nil
 	})
 }
 

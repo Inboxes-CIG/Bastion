@@ -463,11 +463,19 @@ DB_PASS=$DB_PASS
 JWT_SECRET=$JWT_SECRET
 SESSION_SECRET=$SESSION_SECRET
 EOF
-  chmod 600 "$CONFIG_DIR/.secrets.env"
+  # Group-readable so the Bastion service user can include the file in a
+  # manual backup started from the GUI. It contains the same secrets as
+  # config.yaml (also root:bastion 0640).
+  chown root:"$APP_USER" "$CONFIG_DIR/.secrets.env"
+  chmod 640 "$CONFIG_DIR/.secrets.env"
 else
   echo "Existing configuration found at $CONFIG_DIR/config.yaml (keeping it)."
   if [ -n "$HOSTNAME_OPT" ]; then
     echo "Note: admin_hosts is not changed automatically on existing installs."
+  fi
+  if [ -f "$CONFIG_DIR/.secrets.env" ]; then
+    chown root:"$APP_USER" "$CONFIG_DIR/.secrets.env"
+    chmod 640 "$CONFIG_DIR/.secrets.env"
   fi
 fi
 
