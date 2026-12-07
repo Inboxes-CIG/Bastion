@@ -107,7 +107,7 @@ func NewRouter(d Deps) *gin.Engine {
 	tenantH := &TenantHandler{DB: d.DB}
 	userH := &UserHandler{DB: d.DB}
 	roleH := &RoleHandler{DB: d.DB}
-	certH := &CertHandler{DB: d.DB, Certs: d.Certs, IsMaster: d.IsMaster}
+	certH := &CertHandler{DB: d.DB, Certs: d.Certs}
 	tmplH := &TemplateHandler{DB: d.DB, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
 	siteH := &SiteHandler{DB: d.DB, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
 	locH := &LocationHandler{DB: d.DB, Cache: d.Cache, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}

@@ -30,6 +30,7 @@ type Manager struct {
 	Default  *tls.Certificate
 	leCfg    *certmagic.Config
 	leIssuer *certmagic.ACMEIssuer
+	leMu     sync.Mutex
 }
 
 func NewManager(d *gorm.DB, storageDir string) *Manager {

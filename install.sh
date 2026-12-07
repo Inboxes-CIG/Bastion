@@ -701,7 +701,7 @@ echo "=== Bastion installation complete ==="
 if [ "$WORKER_MODE" = "1" ]; then
   echo "Mode: worker (shared database on $MASTER_OPT, no local PostgreSQL)"
   echo "Access logs are forwarded to the master via rsyslog (TCP 5140)."
-  echo "Let's Encrypt issuance and renewal run on the master only."
+  echo "Every worker can issue/renew Let's Encrypt certificates; ACME state is shared in the database."
 else
   echo "Mode: master"
   echo "Access logs are aggregated under $DATA_DIR/logs/aggregated."

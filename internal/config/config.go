@@ -121,8 +121,9 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
-// IsMaster reports whether this instance owns Let's Encrypt issuance, the
-// ACME HTTP-01 challenge and the backup cron job. Defaults to true so existing
+// IsMaster reports whether this instance owns the backup cron job and offers
+// the manual backup action. Let's Encrypt issuance/renewal runs on every
+// worker; the shared ACME storage coordinates it. Defaults to true so existing
 // single-instance deployments keep working without a config change.
 func (c *Config) IsMaster() bool {
 	return c.Server.Master == nil || *c.Server.Master

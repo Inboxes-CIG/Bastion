@@ -9,10 +9,12 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/caddyserver/certmagic"
 	"github.com/google/uuid"
@@ -27,8 +29,18 @@ func (m *Manager) InitLetsEncrypt() {
 	}
 	certmagic.DefaultACME.Agreed = true
 
+	storage := NewDBStorage(m.DB)
+	legacyDir := filepath.Join(m.dir, "acme")
+	if n, err := storage.ImportDir(legacyDir); err != nil {
+		log.Printf("cert: import ACME storage from %s: %v", legacyDir, err)
+	} else if n > 0 {
+		log.Printf("cert: imported %d ACME objects from %s into the database", n, legacyDir)
+	}
+
 	cfg := certmagic.NewDefault()
-	cfg.Storage = &certmagic.FileStorage{Path: filepath.Join(m.dir, "acme")}
+	// Shared storage is required for distributed HTTP-01 challenges: any
+	// worker can then answer a challenge token created by another worker.
+	cfg.Storage = storage
 
 	issuer := certmagic.NewACMEIssuer(cfg, certmagic.DefaultACME)
 	issuer.Agreed = true
@@ -74,6 +86,22 @@ func (m *Manager) IssueLetsEncrypt(domains []string, email, tenantID, siteID str
 	if len(hosts) == 0 {
 		return fmt.Errorf("no domains provided")
 	}
+
+	// One issuance per worker at a time keeps the issuer's email/account
+	// settings consistent; the distributed lock serializes the same domain set
+	// across all workers.
+	m.leMu.Lock()
+	defer m.leMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+
+	lockName := "issue:" + strings.Join(hosts, ",")
+	if err := m.leCfg.Storage.Lock(ctx, lockName); err != nil {
+		return fmt.Errorf("lock issuance: %w", err)
+	}
+	defer m.leCfg.Storage.Unlock(context.WithoutCancel(ctx), lockName)
+
 	if email != "" {
 		m.leIssuer.Email = email
 		certmagic.DefaultACME.Email = email
@@ -106,7 +134,6 @@ func (m *Manager) IssueLetsEncrypt(domains []string, email, tenantID, siteID str
 		return fmt.Errorf("parse csr: %w", err)
 	}
 
-	ctx := context.Background()
 	if err := m.leIssuer.PreCheck(ctx, hosts, true); err != nil {
 		return fmt.Errorf("precheck: %w", err)
 	}

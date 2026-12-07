@@ -15,9 +15,8 @@ import (
 )
 
 type CertHandler struct {
-	DB       *gorm.DB
-	Certs    *cert.Manager
-	IsMaster bool
+	DB    *gorm.DB
+	Certs *cert.Manager
 }
 
 type certRequest struct {
@@ -203,10 +202,6 @@ type issueRequest struct {
 }
 
 func (h *CertHandler) Issue(c *gin.Context) {
-	if !h.IsMaster {
-		Forbidden(c, "Let's Encrypt issuance and renewal run on the master instance only")
-		return
-	}
 	var req issueRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		BadRequest(c, err.Error())

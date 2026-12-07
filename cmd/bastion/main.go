@@ -331,46 +331,50 @@ func main() {
 		}
 	}()
 
-	// API server
-	if cfg.IsMaster() {
-		go func() {
-			runRenewal := func() {
-				var certs []db.Certificate
-				cutoff := time.Now().Add(30 * 24 * time.Hour)
-				if err := database.Where("source = ? AND not_after IS NOT NULL AND not_after < ?", "letsencrypt", cutoff).Find(&certs).Error; err != nil {
-					return
-				}
-				for _, c := range certs {
+	// Let's Encrypt renewal runs on every worker. A per-certificate worker
+	// lock ensures only one instance renews a given certificate, while the
+	// shared ACME storage lets any instance answer the HTTP-01 challenge.
+	go func() {
+		runRenewal := func() {
+			var certs []db.Certificate
+			cutoff := time.Now().Add(30 * 24 * time.Hour)
+			if err := database.Where("source = ? AND not_after IS NOT NULL AND not_after < ?", "letsencrypt", cutoff).Find(&certs).Error; err != nil {
+				return
+			}
+			for _, c := range certs {
+				id := c.ID
+				registry.WithLock("le-renew:"+id.String(), 30*time.Minute, func() {
+					var fresh db.Certificate
+					if err := database.First(&fresh, "id = ?", id).Error; err != nil {
+						return
+					}
+					// Another worker may have renewed it while we waited.
+					if fresh.NotAfter == nil || fresh.NotAfter.After(cutoff) {
+						return
+					}
 					tenant := ""
-					if c.TenantID != uuid.Nil {
-						tenant = c.TenantID.String()
+					if fresh.TenantID != uuid.Nil {
+						tenant = fresh.TenantID.String()
 					}
-					domains := cm.SANsFromPEM(c.CertPEM)
+					domains := cm.SANsFromPEM(fresh.CertPEM)
 					if len(domains) == 0 {
-						domains = []string{c.Domain}
+						domains = []string{fresh.Domain}
 					}
-					if err := cm.IssueLetsEncrypt(domains, c.Email, tenant, ""); err != nil {
-						log.Printf("renew %s: %v", c.Domain, err)
+					if err := cm.IssueLetsEncrypt(domains, fresh.Email, tenant, ""); err != nil {
+						log.Printf("renew %s: %v", fresh.Domain, err)
 					} else {
-						log.Printf("renewed Let's Encrypt cert for %s", c.Domain)
+						log.Printf("renewed Let's Encrypt cert for %s", fresh.Domain)
 					}
-				}
+				})
 			}
-			renew := func() {
-				if registry.WorkerID() == uuid.Nil {
-					runRenewal()
-					return
-				}
-				registry.WithLock("letsencrypt-renewal", 30*time.Minute, runRenewal)
-			}
-			time.Sleep(2 * time.Minute)
-			renew()
-			ticker := time.NewTicker(12 * time.Hour)
-			for range ticker.C {
-				renew()
-			}
-		}()
-	}
+		}
+		time.Sleep(2 * time.Minute)
+		runRenewal()
+		ticker := time.NewTicker(12 * time.Hour)
+		for range ticker.C {
+			runRenewal()
+		}
+	}()
 
 	router := api.NewRouter(api.Deps{
 		DB:                   database,

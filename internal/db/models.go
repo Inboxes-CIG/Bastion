@@ -432,6 +432,23 @@ type SystemSetting struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// ACMEObject stores certmagic's ACME state (account keys, certificate
+// resources and HTTP-01 challenge tokens) so every worker shares it.
+type ACMEObject struct {
+	Key       string    `gorm:"primaryKey;size:512" json:"key"`
+	Value     []byte    `gorm:"type:bytea;not null" json:"-"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ACMELock coordinates certmagic operations (account setup, issuance) across
+// workers. Expired locks are taken over by the next worker.
+type ACMELock struct {
+	Name      string    `gorm:"primaryKey;size:128" json:"name"`
+	Owner     string    `gorm:"size:64;not null" json:"owner"`
+	ExpiresAt time.Time `gorm:"index;not null" json:"expires_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 // Worker is one Bastion instance sharing the database.
 type Worker struct {
 	ID            uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
@@ -462,5 +479,5 @@ func AutoMigrate(d *gorm.DB) error {
 			return err
 		}
 	}
-	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{})
+	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{}, &ACMEObject{}, &ACMELock{})
 }
