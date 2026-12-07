@@ -104,6 +104,11 @@ type Logger struct {
 	writeCh      chan Entry
 	stopCh       chan struct{}
 	doneCh       chan struct{}
+	tailStop     chan struct{}
+	tailDone     chan struct{}
+	tailFile     string
+	tailOffset   int64
+	tailPartial  []byte
 
 	curDate string
 	file    *os.File
@@ -171,6 +176,17 @@ func NewWithPersistence(writeDir, aggregateDir string, capacity, retentionDays i
 	l.stopCh = make(chan struct{})
 	l.doneCh = make(chan struct{})
 	go l.writerLoop()
+	if l.aggregateDir != "" {
+		// The master's own entries are added by Record; rsyslog appends the
+		// workers' entries to the aggregate file, so tail it to keep the live
+		// view and the in-memory ring complete.
+		l.tailStop = make(chan struct{})
+		l.tailDone = make(chan struct{})
+		// Capture the current end synchronously so entries appended right
+		// after startup are not skipped by a late goroutine initialization.
+		l.initTail()
+		go l.tailLoop()
+	}
 	return l
 }
 
@@ -222,47 +238,169 @@ func (l *Logger) Record(e Entry) {
 	}
 	l.seq++
 	e.Seq = l.seq
-	l.entries[l.head] = e
-	l.head = (l.head + 1) % l.cap
-	if l.count < l.cap {
-		l.count++
-	}
-	if !e.Admin {
-		if !e.Admin {
-			l.total++
-			l.byStatus[e.Status]++
-			if e.Blocked {
-				l.blocked++
-				l.byReason[e.BlockReason]++
-				if e.Country != "" {
-					l.blockedCountries[e.Country]++
-				}
-			}
-			if e.Domain != "" {
-				ss := l.sites[e.Domain]
-				if ss == nil {
-					ss = &SiteStat{Domain: e.Domain}
-					l.sites[e.Domain] = ss
-				}
-				ss.Total++
-				if e.Blocked {
-					ss.Blocked++
-				}
-			}
-		}
-	}
-	for _, ch := range l.subs {
-		select {
-		case ch <- e:
-		default:
-		}
-	}
+	l.addToMemory(e)
+	l.publish(e)
 	l.mu.Unlock()
 
 	if l.writeCh != nil {
 		select {
 		case l.writeCh <- e:
 		default:
+		}
+	}
+}
+
+// ingest adds an entry read from the aggregate file to the in-memory ring and
+// live subscribers. It is used for worker entries that rsyslog appended and
+// therefore never passed through Record.
+func (l *Logger) ingest(e Entry) {
+	l.mu.Lock()
+	l.seq++
+	e.Seq = l.seq
+	l.addToMemory(e)
+	l.publish(e)
+	l.mu.Unlock()
+}
+
+// addToMemory must be called with l.mu held.
+func (l *Logger) addToMemory(e Entry) {
+	l.entries[l.head] = e
+	l.head = (l.head + 1) % l.cap
+	if l.count < l.cap {
+		l.count++
+	}
+	if e.Admin {
+		return
+	}
+	l.total++
+	l.byStatus[e.Status]++
+	if e.Blocked {
+		l.blocked++
+		l.byReason[e.BlockReason]++
+		if e.Country != "" {
+			l.blockedCountries[e.Country]++
+		}
+	}
+	if e.Domain != "" {
+		ss := l.sites[e.Domain]
+		if ss == nil {
+			ss = &SiteStat{Domain: e.Domain}
+			l.sites[e.Domain] = ss
+		}
+		ss.Total++
+		if e.Blocked {
+			ss.Blocked++
+		}
+	}
+}
+
+// publish must be called with l.mu held.
+func (l *Logger) publish(e Entry) {
+	for _, ch := range l.subs {
+		select {
+		case ch <- e:
+		default:
+		}
+	}
+}
+
+func (l *Logger) currentWorker() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.worker
+}
+
+// tailLoop follows the daily aggregate file on the master. New lines written
+// by rsyslog (workers) are fed into the ring buffer and the live subscribers.
+// The master's own entries are skipped because Record already added them.
+func (l *Logger) initTail() {
+	files, _ := l.Files()
+	if len(files) == 0 {
+		return
+	}
+	l.tailFile = files[len(files)-1].Name
+	if fi, err := os.Stat(filepath.Join(l.readDir(), l.tailFile)); err == nil {
+		l.tailOffset = fi.Size()
+	}
+}
+
+func (l *Logger) tailLoop() {
+	defer close(l.tailDone)
+
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-l.tailStop:
+			return
+		case <-ticker.C:
+		}
+
+		dir := l.readDir()
+		files, err := l.Files()
+		if err != nil || len(files) == 0 {
+			continue
+		}
+		latest := files[len(files)-1].Name
+		if latest != l.tailFile {
+			l.tailFile = latest
+			l.tailOffset = 0
+			l.tailPartial = nil
+		}
+
+		path := filepath.Join(dir, l.tailFile)
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		fi, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			continue
+		}
+		size := fi.Size()
+		if size < l.tailOffset {
+			l.tailOffset = 0
+			l.tailPartial = nil
+		}
+		if size == l.tailOffset {
+			_ = f.Close()
+			continue
+		}
+		toRead := size - l.tailOffset
+		const maxRead = int64(4 << 20)
+		if toRead > maxRead {
+			toRead = maxRead
+		}
+		if _, err := f.Seek(l.tailOffset, io.SeekStart); err != nil {
+			_ = f.Close()
+			continue
+		}
+		buf := make([]byte, toRead)
+		n, _ := io.ReadFull(f, buf)
+		_ = f.Close()
+		if n <= 0 {
+			continue
+		}
+		l.tailOffset += int64(n)
+
+		data := append(l.tailPartial, buf[:n]...)
+		lines := strings.Split(string(data), "\n")
+		l.tailPartial = []byte(lines[len(lines)-1])
+		worker := l.currentWorker()
+		for _, line := range lines[:len(lines)-1] {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var e Entry
+			if json.Unmarshal([]byte(line), &e) != nil {
+				continue
+			}
+			if worker != "" && e.Worker == worker {
+				continue
+			}
+			l.ingest(e)
 		}
 	}
 }
@@ -298,6 +436,10 @@ func Matches(e Entry, q Query) bool {
 }
 
 func (l *Logger) Close() {
+	if l.tailStop != nil {
+		close(l.tailStop)
+		<-l.tailDone
+	}
 	if l.writeCh == nil {
 		return
 	}
