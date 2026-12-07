@@ -227,6 +227,9 @@ if [ "$EXISTING_INSTALL" -eq 0 ]; then
 fi
 if [ "$WORKER_MODE" = "1" ]; then
   echo "Worker-Modus: es wird kein lokales PostgreSQL installiert. Die Admin-Konto-Angaben werden ignoriert."
+  if [ "$EXISTING_INSTALL" -eq 1 ]; then
+    echo "WARN: bestehende config.yaml wird beibehalten. Bei einer Umstellung Master -> Worker m?ssen database.url, auth-Secrets, server.master und server.worker_name manuell angepasst werden." >&2
+  fi
   if [ -z "$DB_URL_OPT" ] && can_prompt; then
     ask "PostgreSQL-URL der Master-Datenbank" "postgres://waf:PASSWORT@MASTER:5432/waf?sslmode=disable"
     DB_URL_OPT="$ASK_REPLY"
@@ -258,7 +261,12 @@ if [ "$WORKER_MODE" = "1" ]; then
     MASTER_OPT=$(printf '%s' "$DB_URL_OPT" | sed -E 's#^[a-z+]+://([^@/]*@)?([^:/?]+).*#\2#')
   fi
   # rsyslog wants a bare hostname or IP, no scheme, path or port.
-  MASTER_OPT=$(printf '%s' "$MASTER_OPT" | sed -E 's#^[a-z+]+://##; s#/.*$##; s#:[0-9]+$##')
+  MASTER_OPT=$(printf '%s' "$MASTER_OPT" | sed -E 's#^[a-z+]+://##; s#/.*$##')
+  # Only strip a trailing :port for hostnames/IPv4; an IPv6 literal contains
+  # several colons and must be kept intact.
+  if [ "$(printf '%s' "$MASTER_OPT" | tr -cd ':' | wc -c)" -le 1 ]; then
+    MASTER_OPT=$(printf '%s' "$MASTER_OPT" | sed -E 's#:[0-9]+$##')
+  fi
   if [ -z "$MASTER_OPT" ]; then
     echo "ERROR: --master (oder BASTION_MASTER) konnte nicht ermittelt werden." >&2
     exit 1
@@ -628,6 +636,10 @@ ReadWritePaths=/var/lib/bastion /etc/bastion
 [Install]
 WantedBy=multi-user.target
 UNIT
+fi
+if [ "$WORKER_MODE" = "1" ]; then
+  # A worker uses the remote database; do not pull local PostgreSQL in.
+  sed -i 's/ postgresql\.service//g' /etc/systemd/system/bastion.service
 fi
 systemctl daemon-reload
 
