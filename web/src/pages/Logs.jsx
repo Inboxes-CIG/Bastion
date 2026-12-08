@@ -79,13 +79,14 @@ export default function Logs() {
   const [total, setTotal] = useState(0)
   const [err, setErr] = useState('')
   const [site, setSite] = useState('')
+  const [worker, setWorker] = useState('')
+  const [workers, setWorkers] = useState([])
   const [file, setFile] = useState('')
   const [blocked, setBlocked] = useState('')
   const [status, setStatus] = useState('')
   const [reason, setReason] = useState('')
   const [q, setQ] = useState('')
   const [live, setLive] = useState(true)
-  const [hideAdmin, setHideAdmin] = useState(true)
   const [tab, setTab] = useState('table')
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(100)
@@ -97,6 +98,7 @@ export default function Logs() {
   useEffect(() => {
     api('/sites').then(d=>setSites(d.data||[])).catch(()=>{})
     api('/logs/files').then(d=>setFiles(d.data||[])).catch(()=>{})
+    api('/logs/workers').then(d=>setWorkers(d.data||[])).catch(()=>{})
   }, [])
 
   const load = () => {
@@ -106,7 +108,7 @@ export default function Logs() {
     if (status) p.set('status', status)
     if (reason) p.set('reason', reason)
     if (q) p.set('q', q)
-    if (hideAdmin) p.set('hide_admin', 'true')
+    if (worker) p.set('worker', worker)
     if (file) p.set('file', file)
     p.set('limit', String(pageSize))
     p.set('offset', String(page * pageSize))
@@ -120,7 +122,7 @@ export default function Logs() {
     if (timer.current) clearInterval(timer.current)
     if (tab === 'table' && live && page === 0 && !file) timer.current = setInterval(load, 5000)
     return () => timer.current && clearInterval(timer.current)
-  }, [site, blocked, status, reason, q, live, file, hideAdmin, page, pageSize, tab])
+  }, [site, worker, blocked, status, reason, q, live, file, page, pageSize, tab])
 
   const refreshFiles = () => api('/logs/files').then(d=>setFiles(d.data||[])).catch(()=>{})
   const fmtTime = (value) => new Date(value).toLocaleString(undefined, { hour12: false })
@@ -142,7 +144,7 @@ export default function Logs() {
       {err && <Alert variant="error">{err}</Alert>}
 
       <div className="flex flex-col xl:flex-row xl:items-end gap-3">
-        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7 gap-3">
           <div>
             <label className="text-xs text-slate-500 mb-1 block">{t('Datei')}</label>
             <Select value={file} onChange={e=>{ setFilter(setFile, e.target.value); refreshFiles() }}>
@@ -156,11 +158,18 @@ export default function Logs() {
               <option value="">{t('Alle Sites')}</option>
               {isSuper && (
                 <>
-                  <option value="(admin)">{t('(admin – GUI)')}</option>
+                  <option value="(admin)">{t('(admin - GUI)')}</option>
                   <option value="(unknown)">{t('(unknown – fremde Hosts)')}</option>
                 </>
               )}
               {sites.map(s=><option key={s.id} value={s.domain}>{s.domain}</option>)}
+            </Select>
+          </div>
+          <div>
+            <label className="text-xs text-slate-500 mb-1 block">{t('Worker')}</label>
+            <Select value={worker} onChange={e=>setFilter(setWorker, e.target.value)}>
+              <option value="">{t('Alle Worker')}</option>
+              {workers.map(w=><option key={w} value={w}>{w}</option>)}
             </Select>
           </div>
           <div>
@@ -188,11 +197,6 @@ export default function Logs() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {isSuper && (
-            <label className="flex items-center gap-2 text-sm text-slate-600 mr-2">
-              <input type="checkbox" checked={hideAdmin} onChange={e=>{ setHideAdmin(e.target.checked); setPage(0) }} /> {t('Bastion-/GUI-Logs ausblenden')}
-            </label>
-          )}
           <Button variant={live ? 'success' : 'secondary'} onClick={()=>setLive(!live)}>
             <span className={`w-2 h-2 rounded-full ${live?'bg-white':'bg-slate-400'}`}></span> {live ? 'Live' : t('Pausiert')}
           </Button>
@@ -211,32 +215,35 @@ export default function Logs() {
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{t('Zeit')}</th>
                   <th className="px-3 py-2.5 font-semibold">Host / {t('Site')}</th>
                   <th className="px-3 py-2.5 font-semibold">Client IP</th>
-                  <th className="px-3 py-2.5 font-semibold">{t('Worker')}</th>
                   <th className="px-3 py-2.5 font-semibold">{t('Methode')}</th>
-                  <th className="px-3 py-2.5 font-semibold">{t('Pfad')}</th>
                   <th className="px-3 py-2.5 font-semibold">{t('Status')}</th>
-                  <th className="px-3 py-2.5 font-semibold">Block</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">{t('Dauer')}</th>
                 </tr>
               </thead>
               <tbody>
                 {entries.map((e, i) => (
                   <tr key={e.time + '|' + e.client_ip + '|' + i} className={`border-b border-slate-100 ${e.blocked ? 'bg-rose-50/40' : 'hover:bg-slate-50'}`}>
-                    <td className="px-3 py-2 text-slate-500 whitespace-nowrap text-xs">{fmtTime(e.time)}</td>
-                    <td className="px-3 py-2">
-                      <div className="font-medium text-slate-800">{e.domain || e.host || '—'}{e.admin && <span className="ml-1 text-[10px] uppercase text-indigo-500">admin</span>}</div>
+                    <td className="px-3 py-2 text-slate-500 whitespace-nowrap text-xs align-top">
+                      <div>{fmtTime(e.time)}</div>
+                      <div className="text-[11px] text-slate-400">{e.worker || '-'}</div>
+                    </td>
+                    <td className="px-3 py-2 align-top">
+                      <div className="font-medium text-slate-800">{e.domain || e.host || '-'}{e.admin && <span className="ml-1 text-[10px] uppercase text-indigo-500">admin</span>}</div>
                       {e.domain && e.host && e.domain !== e.host && <div className="text-xs text-slate-400">{e.host}</div>}
                     </td>
-                    <td className="px-3 py-2">
+                    <td className="px-3 py-2 align-top">
                       <div className="font-mono text-xs text-slate-600">{e.client_ip}</div>
-                      <div className="text-[11px] text-slate-400 truncate max-w-[220px]" title={e.user_agent || ''}>{clientLabel(e.user_agent) || '—'}</div>
+                      <div className="text-[11px] text-slate-400 truncate max-w-[240px]" title={e.user_agent || ''}>{clientLabel(e.user_agent) || '-'}</div>
                     </td>
-                    <td className="px-3 py-2 text-xs text-slate-500 whitespace-nowrap">{e.worker || '-'}</td>
-                    <td className="px-3 py-2 text-xs text-slate-500">{e.method}</td>
-                    <td className="px-3 py-2 text-slate-600 max-w-xs truncate" title={e.path}>{e.path}</td>
-                    <td className="px-3 py-2"><Badge variant={statusVariant(e.status)}>{e.status}</Badge></td>
-                    <td className="px-3 py-2">{e.blocked ? <Badge variant="red">{e.block_reason || t('blocked')}</Badge> : (/^(waf_|filter:)/.test(e.block_reason||'') ? <Badge variant="amber">{e.block_reason}</Badge> : <span className="text-slate-300">-</span>)}</td>
-                    <td className="px-3 py-2 text-right text-xs text-slate-500">{e.duration_ms} ms</td>
+                    <td className="px-3 py-2 align-top">
+                      <div className="text-xs font-medium text-slate-700">{e.method}</div>
+                      <div className="text-slate-600 max-w-xs truncate" title={e.path}>{e.path}</div>
+                    </td>
+                    <td className="px-3 py-2 align-top">
+                      <div><Badge variant={statusVariant(e.status)}>{e.status}</Badge></div>
+                      <div className="mt-1 text-[11px]">
+                        {e.blocked ? <span className="text-rose-600">{e.block_reason || t('blocked')}</span> : (/^(waf_|filter:)/.test(e.block_reason||'') ? <span className="text-amber-600">{e.block_reason}</span> : <span className="text-slate-300">-</span>)}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

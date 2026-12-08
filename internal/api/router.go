@@ -209,6 +209,7 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.GET("/logs", statsH.Logs)
 			protected.GET("/logs/stream", statsH.LogsStream)
 			protected.GET("/logs/files", statsH.LogFiles)
+			protected.GET("/logs/workers", statsH.LogWorkers)
 
 			protected.GET("/roles", roleH.List)
 

@@ -65,6 +65,7 @@ type Query struct {
 	Status       int
 	Reason       string
 	Search       string
+	Worker       string
 	Limit        int
 	Offset       int
 	ExcludeAdmin bool
@@ -805,6 +806,9 @@ func (l *Logger) Query(q Query) ([]Entry, int) {
 
 func match(e Entry, q Query) bool {
 	if q.ExcludeAdmin && e.Admin {
+		return false
+	}
+	if q.Worker != "" && !strings.EqualFold(e.Worker, q.Worker) {
 		return false
 	}
 	if q.Domains != nil && !q.Domains[e.Domain] {

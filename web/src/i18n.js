@@ -728,6 +728,7 @@ const en = {
   'Backups laufen auf dem Master.': 'Backups run on the master.',
   'Der Cron-Job läuft auf dem Master und prüft die konfigurierte Zeit. Die Wiederherstellung erfolgt über die CLI:': 'The cron job runs on the master and checks the configured time. Restore via the CLI:',
   'Worker': 'Worker',
+  'Alle Worker': 'All workers',
   'Worker-Liste': 'Worker list',
   'Alle Instanzen, die dieselbe Datenbank nutzen': 'All instances sharing the same database',
   'Keine Worker registriert.': 'No workers registered.',

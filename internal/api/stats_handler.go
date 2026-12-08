@@ -340,16 +340,32 @@ func (h *StatsHandler) LogFiles(c *gin.Context) {
 	OK(c, files)
 }
 
+// LogWorkers returns the worker names for the log filter.
+func (h *StatsHandler) LogWorkers(c *gin.Context) {
+	var names []string
+	if err := h.DB.Model(&db.Worker{}).Order("name").Pluck("name", &names).Error; err != nil {
+		InternalError(c, err.Error())
+		return
+	}
+	OK(c, names)
+}
+
 func (h *StatsHandler) Logs(c *gin.Context) {
 	if h.Log == nil {
 		OK(c, []accesslog.Entry{})
 		return
 	}
+	site := c.Query("site")
 	q := accesslog.Query{
-		Site:         c.Query("site"),
-		Search:       c.Query("q"),
-		Reason:       c.Query("reason"),
-		ExcludeAdmin: c.Query("hide_admin") == "true",
+		Site:   site,
+		Search: c.Query("q"),
+		Reason: c.Query("reason"),
+		Worker: c.Query("worker"),
+	}
+	// Admin/GUI entries are hidden by default. Selecting the "(admin)"
+	// pseudo-site shows them; the site filter then limits the result to them.
+	if site != "(admin)" {
+		q.ExcludeAdmin = true
 	}
 	if !isSuperadmin(c) {
 		domains, ok := tenantDomains(c, h.DB)
@@ -416,6 +432,7 @@ func (h *StatsHandler) LogsStream(c *gin.Context) {
 		Site:         c.Query("site"),
 		Search:       c.Query("q"),
 		Reason:       c.Query("reason"),
+		Worker:       c.Query("worker"),
 		ExcludeAdmin: c.Query("hide_admin") == "true",
 		Limit:        200,
 	}
