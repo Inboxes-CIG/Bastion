@@ -1,5 +1,14 @@
 # GeoIP & CrowdSec
 
+![Aktive CrowdSec-Entscheidungen (Bans).](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/11-crowdsec-decisions.png)
+
+*Aktive CrowdSec-Entscheidungen (Bans).*
+
+![Allowlist und Blocklist.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/12-ip-lists.png)
+
+*Allowlist und Blocklist.*
+
+
 ## GeoIP
 
 Bastion nutzt die **DB-IP Lite**-Datenbank (MMDB), um Länder zuzuordnen.
@@ -47,6 +56,9 @@ Bastion ist als **Bouncer** an die lokale CrowdSec-LAPI angebunden.
 - API-Key: `/etc/bastion/config.yaml` → `crowdsec.api_key`
 - Bouncer-Name: `bastion-bouncer`
 - Refresh: alle 30 Sekunden (konfigurierbar)
+- Die GUI lädt beim Öffnen eine Momentaufnahme; **Neu laden** aktualisiert sie. Der serverseitige Cache wird weiterhin alle 30 s aktualisiert.
+- **Entscheidungen** sind aktuell aktive Bans/Captchas, **Alerts** die Historie der Erkennungen.
+- Die CAPI-Community-Blocklist wird periodisch (ca. alle 2 h) bezogen; nach einer Neuinstallation kann sie zunächst leer sein.
 - Entscheidungen vom Typ `ban` werden angewendet; `simulated` wird ignoriert.
 - Bans werden sowohl beim TLS-Handshake als auch pro Request geprüft.
 - Die globale Allowlist überspringt CrowdSec-Bans.
@@ -77,6 +89,16 @@ cscli alerts list --limit 20
 - Ein systemd-Path-Unit kopiert die Datei nach `/etc/crowdsec/parsers/s02-enrich/bastion-good-actors.yaml` und lädt CrowdSec neu.
 - Unterstützt IPs und CIDRs.
 - Diese Whitelist ist **unabhängig** von der Bastion-IP-Allowlist: Good Actors verhindern CrowdSec-Entscheidungen, die Bastion-Allowlist überspringt zusätzlich GeoIP/Rate Limit (aber nicht den Site-Login).
+
+### Fehlerbehebung
+
+**`cscli alerts: exit status 1` bzw. `permission denied`:** Der Dienstbenutzer `bastion` muss die CrowdSec-Konfiguration lesen können. Der Installer setzt die Dateien auf `640 root:bastion`; bei älteren Installationen manuell korrigieren:
+
+```sh
+chgrp bastion /etc/crowdsec/config.yaml /etc/crowdsec/local_api_credentials.yaml
+chmod 640 /etc/crowdsec/config.yaml /etc/crowdsec/local_api_credentials.yaml
+systemctl restart bastion
+```
 
 ### Status prüfen
 

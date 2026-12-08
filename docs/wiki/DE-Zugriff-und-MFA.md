@@ -1,5 +1,10 @@
 # Zugriff & MFA
 
+![Globale Allowlist und Blocklist.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/12-ip-lists.png)
+
+*Globale Allowlist und Blocklist.*
+
+
 Bastion prüft mehrere Schutzschichten in fester Reihenfolge.
 
 ## Prüfreihenfolge
@@ -8,7 +13,7 @@ Bastion prüft mehrere Schutzschichten in fester Reihenfolge.
 2. **Globale IP-Deny-Liste** → Block.
 3. **CrowdSec-Ban** → Block.
 4. **Site auflösen** (Domain/Extra-Domains) → sonst `502`.
-5. **Site deaktiviert** → `403`.
+5. **Site deaktiviert** → stiller Block (`444` im Log).
 6. **Site-IP-Regeln** (Deny → Block, Allow → Auth-Bypass).
 7. **Basic Auth** (Site oder Location).
 8. **GeoIP** (Location/Site/Template + Regeln).
@@ -31,6 +36,61 @@ Verhalten:
 - **Deny** blockt sofort (auch beim TLS-Handshake).
 - **Allow** überspringt CrowdSec, GeoIP und Rate Limit – **nicht** den per-Site-Login.
 - Die Liste wird alle 60 Sekunden neu geladen; Änderungen über die GUI sind sofort aktiv.
+
+## Externe Blocklisten
+
+Im Tab **Externe Blocklisten** der Seite **IP-Listen** können vordefinierte Remote-Feeds aktiviert werden. Alle Presets sind **standardmäßig deaktiviert**. `!!` markiert Listen mit Lizenz- oder Kommerz-Hinweis; die Erklärung steht direkt an der Liste.
+
+| Preset | Lizenz / Hinweis |
+|---|---|
+| IPsum | Unlicense/Public Domain – kommerziell nutzbar |
+| blocklist.de | kostenlos; bei sehr hohem Downloadvolumen können Einschränkungen gelten |
+| Tor Exit Nodes | CC BY 4.0 – Attribution nötig; Tor-Nutzer sind nicht automatisch bösartig |
+| FireHOL level1/2/3 | aggregiert u. a. Spamhaus DROP; kommerzielle Nutzung vorher prüfen |
+| ThreatHive | kommerzielle interne Nutzung erlaubt; nicht weiterverkaufen oder in ein bezahltes Produkt bündeln |
+| Bitwire Inbound | CC BY-NC-SA 4.0 – **nur nicht-kommerziell**; enthält Spamhaus-Daten |
+
+Verhalten:
+
+- global für alle Sites
+- Hintergrund-Download; der letzte gültige Snapshot bleibt bei Fehlern aktiv
+- Snapshots unter `/var/lib/bastion/blocklists/`
+- Treffer werden still geschlossen (`444`) und als `external:<slug>` im Access-Log geführt
+- manuelle Allowlist-Einträge überschreiben externe Feeds
+- Admin-Hosts bleiben ausgenommen
+- große Listen (Bitwire: ca. 4 Mio. Einträge) brauchen spürbar RAM; Presets deshalb bewusst einzeln aktivieren
+
+## Benutzerdefinierte Filter
+
+Pro **Site**, **Template** und **Location** lassen sich eigene Regeln anlegen. Eine Regel kann User-Agent und Pfad prüfen:
+
+- **User-Agent:** `contains` (case-insensitive) oder `regex`
+- **Pfad:** `contains`, `prefix` oder `regex`
+- **Methode:** optional, z. B. `GET`
+- **Aktion:** `block` (stiller `444`) oder `log` (nur Access-Log)
+
+Alle gesetzten Bedingungen einer Regel müssen zutreffen (**AND**). Mehrere Regeln werden der Reihe nach geprüft; die erste passende gewinnt. Im Access-Log steht der Grund als `filter:<Name>`.
+
+- Die **globale Allowlist hat Vorrang**: allowlistete IPs werden von Custom-Filtern nicht blockiert.
+- **Site/Location:** `custom_filters = null` erbt die Template-Regeln; eine eigene Liste (auch leer) ersetzt sie.
+- Regexe werden mit Go/RE2 kompiliert und beim Speichern validiert.
+- GUI: **Site → Filter**, **Template → Sicherheit**, **Location → Benutzerdefinierte Filter**.
+
+## Block-Antworten (`444`)
+
+Blockierte Requests werden **ohne HTTP-Antwort** geschlossen. Im Access-Log steht dafür `status: 444` – ein nginx-Stil-Marker für „Verbindung ohne Antwort geschlossen“. Es wird **kein** 444-Status an den Client gesendet.
+
+Das gilt für:
+
+- globale IP-Deny-Liste und externe Blocklisten
+- CrowdSec-Bans
+- GeoIP-Blocks
+- deaktivierte Sites
+- aktive 404-AutoBans (auch auf dem Admin-Host)
+
+HTTP/1.1-Verbindungen werden geschlossen, HTTP/2-Streams abgebrochen. Im Log bleiben `blocked: true` und `block_reason` erhalten (z. B. `blacklist`, `crowdsec`, `geoip`, `auto_ban`).
+
+Der **GUI-Zugriffsschutz** über IP-/GeoIP-Freigaben bleibt bewusst bei `403` mit einer kurzen Erklärung, damit Betreiber Fehlkonfigurationen erkennen.
 
 ## GUI-Zugriffsschutz (IP + GeoIP)
 
@@ -93,8 +153,11 @@ security:
 
 - 50 × 404 innerhalb von 10 Minuten → Ban.
 - Nach Ablauf der Sperrzeit entfernt Bastion den Eintrag automatisch (Reload alle 60 s); erst dann kann dieselbe IP wieder Traffic sehen.
-- **Nicht gezählt:** Admin-Requests, globale Allowlist-IPs, Status ≠ 404.
+- **Nicht gezählt:** authentifizierte API-Requests (`Authorization`), globale Allowlist-IPs, statische Assets, Status ≠ 404.
+- **Admin-/API-404s ohne Authorization zählen mit** (Scanner/Probes); unbekannte `/api/*`-Pfade liefern dafür `404`.
+- Ein aktiver Auto-Ban sperrt auch den Admin-Host. Dafür wird die **echte Peer-IP** verwendet; eingehende `X-Forwarded-For`/`X-Real-IP` führen beim Admin-AutoBan bewusst zu keiner Zählung (Spoofing-Schutz).
 - Der Ban wird im **Audit-Log** als `auto_ban` festgehalten.
+- Im **Access-Log** erscheint der blockierte Request mit `status: 444` und `block_reason: "auto_ban"`; der Client erhält keine Antwort.
 - Nach dem Ban wird die IP-Liste sofort neu geladen; weitere Requests werden blockiert.
 
 **Anpassen:** `/etc/bastion/config.yaml` bearbeiten und `systemctl restart bastion`. Für stark frequentierte APIs ggf. höher setzen; für statische Sites niedriger.

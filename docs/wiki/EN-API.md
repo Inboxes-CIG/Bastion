@@ -1,5 +1,14 @@
 # API reference
 
+![API keys and IP allowlist.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/17-settings-api.png)
+
+*API keys and IP allowlist.*
+
+![Creating a new API key.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/18-settings-api-new-key.png)
+
+*Creating a new API key.*
+
+
 Base URLs:
 
 - Default: `http://127.0.0.1:8080/api/v1` – the API binds to **loopback only** out of the box (`server.api_addr` in `/etc/bastion/config.yaml`, empty = `127.0.0.1:8080`)
@@ -122,6 +131,24 @@ Write endpoints are restricted to `superadmin` and `tenant_admin` where noted.
 | PUT | `/sites/:id` | superadmin, tenant_admin |
 | DELETE | `/sites/:id` | superadmin, tenant_admin |
 
+### Site/template options
+
+These fields are optional in the site and template payload (`null` = inherit):
+
+| Field | Meaning |
+|---|---|
+| `hsts_enabled`, `hsts_max_age` | HSTS header (HTTPS only) |
+| `compression_enabled` | gzip compression |
+| `max_body_size_mb` | Request body limit (`413`) |
+| `cache_enabled`, `cache_ttl`, `cache_max_object_kb` | Response cache |
+| `cache_force` | Ignore upstream cache rules (fixed TTL) |
+| `cache_allow_cookie` | Cache requests with cookies (default: off) |
+| `custom_headers` | JSON object with response headers; protected headers are rejected |
+| `http2_enabled` | HTTP/2 via ALPN |
+| `websocket_enabled` | Allow WebSocket upgrades |
+
+`custom_headers` is stored and returned as an object, e.g. `{"X-Robots-Tag":"noindex"}`. A site value of `null` inherits from the template; `{}` means "no headers".
+
 ### Locations
 
 | Method | Path | Role |
@@ -139,8 +166,10 @@ Payload:
   "enabled": true,
   "upstream_url": "http://backend.example.com",
   "upstream_host": null,
+  "upstream_sni_from_host": false,
   "upstream_insecure_skip_verify": false,
   "auth_enabled": null,
+  "waf_mode": null,
   "auth_users_mode": "inherit",
   "ip_rules_mode": "inherit",
   "cache_enabled": true,
@@ -177,10 +206,12 @@ Payload:
 | GET | `/certificates/:id` | any |
 | POST | `/certificates` | superadmin, tenant_admin |
 | POST | `/certificates/issue` | superadmin, tenant_admin |
+| PUT | `/certificates/:id` | superadmin, tenant_admin |
 | DELETE | `/certificates/:id` | superadmin, tenant_admin |
 
 `POST /certificates` = manual upload (`domain`, `cert_pem`, `key_pem`, `tenant_id`).
 `POST /certificates/issue` = Let's Encrypt (`site_id` or `domain`, `email`). Free `domain`/`domains` without `site_id` are superadmin-only.
+`PUT /certificates/:id` changes `domain` (label), `tenant_id` and `auto_renew`; tenant admins cannot move certificates to another tenant. For manual certificates, `cert_pem` and `key_pem` can be supplied **together** to replace the certificate.
 
 ### Users / tenants / roles
 
@@ -227,8 +258,13 @@ Payload:
 |---|---|---|
 | GET | `/iplist` | superadmin |
 | POST/PUT/DELETE | `/iplist` | superadmin |
+| GET | `/external-blocklists` | superadmin |
+| PUT | `/external-blocklists/:id` | superadmin |
+| POST | `/external-blocklists/:id/refresh` | superadmin |
 
 `POST`/`PUT` additionally accept `ttl_seconds` (int; 0 = unlimited) or `expires_at` (RFC3339). A `PUT` without either field keeps the existing expiry. Responses include `expires_at` and `source` (`manual`/`auto_ban`); expired entries are hidden by `GET` and deleted on the next reload.
+
+`PUT /external-blocklists/:id` accepts `enabled` and optionally `interval_seconds` (min. 300). `POST /external-blocklists/:id/refresh` starts a background download.
 
 ### Cache
 
@@ -244,7 +280,7 @@ Payload:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/logs` | Access logs (`site`, `blocked`, `status`, `q`, `limit`, `file`, `hide_admin`) |
+| GET | `/logs` | Access logs (`site`, `blocked`, `status`, `reason`, `q`, `limit`, `offset`, `file`, `hide_admin`; total in the `X-Total-Count` header) |
 | GET | `/logs/files` | Available daily files (superadmin) |
 | GET | `/audit` | Audit log (search includes `details`) |
 | GET | `/stats` | Dashboard data |
@@ -253,6 +289,10 @@ Payload:
 | GET | `/admin/info` | Admin hosts/info |
 
 `/stats/sites` returns per-site (tenant-filtered for non-superadmins) requests, blocks, block rate, status distribution and block reasons for the selected range; `all` = the full log retention period.
+
+`/logs` paginates with `offset`/`limit` (newest first); `reason` matches `block_reason` as a substring. The total number of matches is returned in the `X-Total-Count` response header.
+
+Unknown `/api` and `/api/*` paths return `404 {"error":"not found"}`. The audit log only records authenticated, matched API routes; unauthenticated probes are not logged as `create`.
 
 `/logs`, `/stats` and `/audit` are **tenant-scoped**: non-superadmins only see entries and counters of their own tenant's sites; `/logs?file=…` (daily files) and system metrics are superadmin-only.
 

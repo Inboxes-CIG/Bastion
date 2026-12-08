@@ -1,5 +1,14 @@
 # Benutzer, Tenants & Rollen
 
+![Benutzerverwaltung.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/14-users.png)
+
+*Benutzerverwaltung.*
+
+![Tenant-Verwaltung.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/15-tenants.png)
+
+*Tenant-Verwaltung.*
+
+
 ## Tenants
 
 Ein Tenant ist eine Mandantengrenze für Sites, Zertifikate, Templates, GeoIP-Regeln und Benutzer.

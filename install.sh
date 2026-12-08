@@ -384,6 +384,9 @@ server:
   http_addr: ":80"
   https_addr: ":443"
   api_addr: "127.0.0.1:8080"
+  # Aggregated logs from the master. Requires api_internal_addr on the
+  # master and firewall access from this worker.
+  # master_api: "http://${MASTER_OPT}:8080"
   admin_hosts:
     - "${HOSTNAME_VALUE}"
   worker_name: "${HOSTNAME_VALUE}"
@@ -427,6 +430,9 @@ server:
   http_addr: ":80"
   https_addr: ":443"
   api_addr: "127.0.0.1:8080"
+  # Internal API for workers (aggregated logs). Bind it to the private
+  # address and restrict it to the worker IPs with the firewall.
+  # api_internal_addr: "10.0.0.10:8080"
   admin_hosts:
     - "${HOSTNAME_VALUE}"
   worker_name: "${HOSTNAME_VALUE}"

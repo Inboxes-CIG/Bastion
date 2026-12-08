@@ -1,5 +1,10 @@
 # First steps
 
+![The dashboard after the first login.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/02-dashboard.png)
+
+*The dashboard after the first login.*
+
+
 This page takes you from a fresh install to the first protected site.
 
 ## 1. Prepare DNS
@@ -22,6 +27,8 @@ dig +short app.example.com
 - Or via a domain listed in `server.admin_hosts`
 
 Accept the self-signed certificate warning once. Then sign in with `admin@bastion.local` and the password from the journal.
+
+- **Appearance:** the sun/moon switch in the top right toggles light and dark. Under **Settings → Language & interface → Default theme** you can choose `System (automatic)`, `Light` or `Dark` as the default for this browser.
 
 **Do this immediately:**
 

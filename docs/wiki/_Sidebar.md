@@ -3,6 +3,7 @@
 ### Deutsch
 - [Start](https://github.com/Inboxes-CIG/Bastion/wiki/DE-Start)
 - [Installation](https://github.com/Inboxes-CIG/Bastion/wiki/DE-Installation)
+- [Screenshots](https://github.com/Inboxes-CIG/Bastion/wiki/DE-Screenshots)
 - [Erste Schritte](https://github.com/Inboxes-CIG/Bastion/wiki/DE-Erste-Schritte)
 - [Sites & Templates](https://github.com/Inboxes-CIG/Bastion/wiki/DE-Sites-und-Templates)
 - [Zertifikate](https://github.com/Inboxes-CIG/Bastion/wiki/DE-Zertifikate)
@@ -17,6 +18,7 @@
 ### English
 - [Home](https://github.com/Inboxes-CIG/Bastion/wiki/EN-Home)
 - [Installation](https://github.com/Inboxes-CIG/Bastion/wiki/EN-Installation)
+- [Screenshots](https://github.com/Inboxes-CIG/Bastion/wiki/EN-Screenshots)
 - [First steps](https://github.com/Inboxes-CIG/Bastion/wiki/EN-First-Steps)
 - [Sites & templates](https://github.com/Inboxes-CIG/Bastion/wiki/EN-Sites-and-Templates)
 - [Certificates](https://github.com/Inboxes-CIG/Bastion/wiki/EN-Certificates)

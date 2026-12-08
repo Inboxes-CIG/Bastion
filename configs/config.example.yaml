@@ -2,6 +2,11 @@ server:
   http_addr: ":80"
   https_addr: ":443"
   api_addr: ":8080"
+  # Master: second API listener for workers (aggregated logs). Bind it to
+  # the private address and restrict it to worker IPs with the firewall.
+  # api_internal_addr: "10.0.0.10:8080"
+  # Worker: base URL of that listener; logs are read from the master.
+  # master_api: "http://10.0.0.10:8080"
 database:
   url: "postgres://waf:PASSWORD@localhost:5432/waf?sslmode=disable"
 auth:

@@ -16,6 +16,7 @@ Komprimierte und unkomprimierte Varianten werden getrennt gespeichert.
 
 - Nur `GET`
 - Kein `Authorization`-Header
+- Kein `Cookie`-Header (außer `cache_allow_cookie` ist aktiv)
 - Kein `Cache-Control: no-cache` / `Pragma: no-cache` im Request
 - Status: `2xx` (außer 206), `300–308` (außer 304), `404`, `410`
 - Kein `Set-Cookie`
@@ -34,6 +35,17 @@ Komprimierte und unkomprimierte Varianten werden getrennt gespeichert.
 | `Vary: Accept-Encoding` | cachebar |
 | andere `Vary`-Felder | **nicht** cachen |
 | keine Frische-Header | konfigurierte TTL (Fallback) |
+| Force (`cache_force`) | Upstream-Header werden ignoriert; es gilt `cache_ttl` |
+
+### Cache-Force (Upstream-Regeln ignorieren)
+
+`cache_force` (Site/Template, `null` = erben) überspringt `Cache-Control`, `Expires`, `Pragma` und `Age` des Upstreams. Die Frischezeit ist dann die konfigurierte `cache_ttl`. Sicherheitsregeln bleiben aktiv:
+
+- `Set-Cookie` → **nie** cachen
+- `Vary` außer `Accept-Encoding` → **nie** cachen
+- `Authorization`, Request-`no-cache`/`Pragma`, Nicht-GET, Status- und Größenlimits → weiterhin Bypass
+
+`cache_allow_cookie` (Default **aus**) erlaubt das Cachen von Requests mit `Cookie`-Header. Der Cache-Key enthält keine Cookies – die Antwort wird also für alle Cookies geteilt. Nur für öffentliche Seiten ohne personalisierte Inhalte aktivieren.
 
 ### Grenzen und Eviction
 
@@ -66,7 +78,9 @@ curl -sI https://app.example.com/ | grep -i -E 'x-cache|age'
 
 - Global: `cache.enabled` in `config.yaml`
 - Pro Site/Location: `cache_enabled` (Vererbung)
-- `cache_ttl` ist nur Fallback; Backend-Header haben Vorrang
+- `cache_force`: Upstream-Cache-Regeln ignorieren (feste `cache_ttl`)
+- `cache_allow_cookie`: Requests mit Cookie cachen (Default aus)
+- `cache_ttl` ist nur Fallback; Backend-Header haben Vorrang (außer bei Force)
 
 ## Rate Limiting
 

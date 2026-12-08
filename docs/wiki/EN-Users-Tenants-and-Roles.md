@@ -1,5 +1,14 @@
 # Users, tenants & roles
 
+![User management.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/14-users.png)
+
+*User management.*
+
+![Tenant management.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/15-tenants.png)
+
+*Tenant management.*
+
+
 ## Tenants
 
 A tenant is a boundary for sites, certificates, templates, GeoIP rules and users.

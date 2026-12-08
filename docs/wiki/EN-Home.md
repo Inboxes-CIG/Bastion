@@ -1,5 +1,10 @@
 # Overview & getting started
 
+![The dashboard with traffic, blocking and system overview.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/02-dashboard.png)
+
+*The dashboard with traffic, blocking and system overview.*
+
+
 **Bastion** is a self-hosted reverse proxy and security control panel. A single Go binary contains the proxy, the API and the embedded web UI; PostgreSQL stores configuration and audit data.
 
 ## Features
@@ -17,7 +22,8 @@
 - **Automatic 404 flood ban** (adds the IP to the blocklist with note `404`)
 - Rate limiting (token bucket, per site + client IP)
 - HTTP response cache honoring backend headers
-- HTTP/2 and HTTP/3 (QUIC)
+- HTTP/2 and HTTP/3 (QUIC), HTTP/2 can be disabled per site
+- HSTS, gzip compression, request body limits and custom response headers per site/template
 - Multi-tenancy + RBAC (superadmin, tenant_admin, editor, viewer)
 - GUI in German and English (switch under Settings → Language & interface)
 - Access logs (JSONL + combined log) and audit log
@@ -62,7 +68,7 @@
 3. Global IP deny list → block.
 4. CrowdSec ban → block.
 5. Resolve site by `Host` (`domain` + `extra_domains`).
-6. Site enabled? Otherwise `403`.
+6. Site enabled? Otherwise silent block (`444` in the access log).
 7. Site IP rules and optional Basic Auth.
 8. GeoIP filter (location/site/template + rules).
 9. Rate limit.

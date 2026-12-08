@@ -1,5 +1,14 @@
 # Certificates
 
+![Certificate management with manual and issued certificates.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/10-certificates.png)
+
+*Certificate management with manual and issued certificates.*
+
+![TLS and certificate settings of a site.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/06-site-tls.png)
+
+*TLS and certificate settings of a site.*
+
+
 Bastion obtains TLS certificates via **Let's Encrypt (HTTP-01)**, **manual upload**, or a self-signed bootstrap certificate for the admin UI.
 
 ## Let's Encrypt (HTTP-01)
@@ -9,7 +18,7 @@ Requirements:
 - Domain resolves to the server
 - Port 80 reachable from the internet
 - Public domain (no `.local`, `.test`, IPs)
-- ACME email address
+- ACME email address is **optional**
 
 In the GUI: **Site → TLS & certificate → Issue**. The **Certificates** page is only for manual uploads; issuance happens per site.
 
@@ -17,9 +26,23 @@ In the GUI: **Site → TLS & certificate → Issue**. The **Certificates** page 
 - Local/test domains are filtered out (`excluded` in the response).
 - **Wildcards** (`*.example.com`) are **not** possible via HTTP-01; use manual upload instead.
 - Renewal: on startup and every **12 hours**, certificates expiring within **30 days** are renewed.
-- ACME storage: `/var/lib/bastion/certs/acme`
+- ACME storage: database (`acme_objects`); existing files under `/var/lib/bastion/certs/acme` are imported once on first start.
+- **Multiple workers:** every worker can issue and renew certificates. The ACME account, HTTP-01 challenge tokens and locks live in the shared database; any worker can answer another worker's challenge. The certificates themselves live in `certificates` and are loaded by every worker within 60 seconds.
+
+## Self-signed certificates
+
+**Certificates → Create self-signed** or in a site under **TLS & certificate → Create self-signed**.
+
+- Domain list (primary + aliases) becomes the SANs.
+- Validity 1–3650 days (default 365).
+- Key type ECDSA P-256 (default), RSA 2048 or RSA 4096.
+- Stored like manual certificates under `/var/lib/bastion/certs/manual/<uuid>/`.
+- Browsers treat these certificates as untrusted; use only for internal tests or upstreams.
+- When created for a site, the certificate is assigned to that site automatically.
 
 ## Manual upload
+
+- Optional: store a **CSR** (certificate signing request) PEM; it is kept for later renewals and not used for TLS.
 
 **Certificates → Upload**
 
@@ -29,6 +52,45 @@ In the GUI: **Site → TLS & certificate → Issue**. The **Certificates** page 
 - **Wildcards** are supported: `*.example.com` matches `foo.example.com` (exactly one level).
 - The apex (`example.com`) must also be a SAN if it should be served.
 - Deleting a certificate clears the SNI cache; the next matching certificate or the admin bootstrap cert is used.
+
+## Editing a certificate
+
+**Certificates → pencil icon**
+
+- **Tenant** can be changed (superadmin; tenant admins only within their tenant).
+- **Auto-renew** can be toggled.
+- For manual certificates the **domain label** can be changed.
+- **Replace certificate:** fill in both certificate PEM and private key PEM; leave both empty to keep them unchanged. Both are validated and written atomically.
+- For Let's Encrypt certificates the domain is defined by the certificate.
+
+- **CSR:** download the stored CSR; a new CSR replaces it. Leave empty = unchanged.
+
+## Storage
+
+- Manual and self-signed certificates live **entirely in PostgreSQL**
+  (`certificates`): `cert_pem`, `key_pem`, optionally `csr_pem`. Metadata
+  (`issuer`, `not_before`, `not_after`, `source`) are columns.
+- New certificates no longer use `certs/manual/<uuid>/`. On the first start of
+  1.3.1, existing files are imported into the database once and the
+  directories are removed.
+- Let's Encrypt certificates and ACME state live in the database:
+  certificates in `certificates`, the ACME account and challenge tokens in
+  `acme_objects`. The old files under `/var/lib/bastion/certs/acme` are
+  imported once on first start.
+- Benefit: every worker can issue/renew certificates and answer any HTTP-01
+  challenge without a shared filesystem.
+
+## Expiry notifications
+
+Bastion can warn about expiring certificates by email. Configure it under **Settings → Notifications**.
+
+- **Global SMTP (superadmin):** server, port, encryption (STARTTLS, implicit TLS, none), username, password, sender, fallback recipients, default threshold and whether self-signed certificates are included.
+- **Per tenant:** notifications on/off, up to 20 recipients, threshold **10–40 days** before expiry.
+- **Fallback:** certificates without a tenant, or without tenant recipients, use the certificate email or the global fallback recipients.
+- The check runs at startup and every **6 hours**; exactly one mail is sent per certificate and expiry date (deduplicated in `certificate_notices`).
+- Self-signed certificates are excluded by default.
+- **Send test** and **Check now** are available in the superadmin section.
+- SMTP credentials live in the `system_settings` table (JSON); the API never returns the password.
 
 ## Admin certificate
 

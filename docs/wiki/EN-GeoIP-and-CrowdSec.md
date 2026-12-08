@@ -1,5 +1,14 @@
 # GeoIP & CrowdSec
 
+![Active CrowdSec decisions (bans).](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/11-crowdsec-decisions.png)
+
+*Active CrowdSec decisions (bans).*
+
+![Allowlist and blocklist.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/en/12-ip-lists.png)
+
+*Allowlist and blocklist.*
+
+
 ## GeoIP
 
 Bastion uses the **DB-IP Lite** database (MMDB) to map IPs to countries.
@@ -47,6 +56,9 @@ Bastion acts as a **bouncer** against the local CrowdSec LAPI.
 - API key: `/etc/bastion/config.yaml` → `crowdsec.api_key`
 - Bouncer name: `bastion-bouncer`
 - Refresh: every 30 seconds (configurable)
+- The GUI loads a snapshot when opened; **Reload** refreshes it. The server-side cache still refreshes every 30 s.
+- **Decisions** are currently active bans/captchas; **alerts** are the detection history.
+- The CAPI community blocklist is fetched periodically (about every 2 h); right after a fresh install it can be empty at first.
 - Decisions of type `ban` are applied; `simulated` is ignored.
 - Bans are checked both during the TLS handshake and per request.
 - The global allowlist skips CrowdSec bans.
@@ -77,6 +89,16 @@ cscli alerts list --limit 20
 - A systemd path unit copies the file to `/etc/crowdsec/parsers/s02-enrich/bastion-good-actors.yaml` and reloads CrowdSec.
 - Supports IPs and CIDRs.
 - This whitelist is **independent** of the Bastion IP allowlist: good actors prevent CrowdSec decisions; the Bastion allowlist additionally skips GeoIP/rate limiting (but not the site login).
+
+### Troubleshooting
+
+**`cscli alerts: exit status 1` or `permission denied`:** the `bastion` service user must be able to read the CrowdSec configuration. The installer sets both files to `640 root:bastion`; on older installations fix them manually:
+
+```sh
+chgrp bastion /etc/crowdsec/config.yaml /etc/crowdsec/local_api_credentials.yaml
+chmod 640 /etc/crowdsec/config.yaml /etc/crowdsec/local_api_credentials.yaml
+systemctl restart bastion
+```
 
 ### Check status
 

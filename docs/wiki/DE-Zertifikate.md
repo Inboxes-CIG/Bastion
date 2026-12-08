@@ -1,5 +1,14 @@
 # Zertifikate
 
+![Zertifikatsverwaltung mit manuellen und automatisch ausgestellten Zertifikaten.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/10-certificates.png)
+
+*Zertifikatsverwaltung mit manuellen und automatisch ausgestellten Zertifikaten.*
+
+![TLS- und Zertifikatseinstellungen einer Site.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/06-site-tls.png)
+
+*TLS- und Zertifikatseinstellungen einer Site.*
+
+
 Bastion bezieht TLS-Zertifikate über **Let's Encrypt (HTTP-01)**, per **manueller Upload** oder als selbstsigniertes Bootstrap-Zertifikat für die Admin-Oberfläche.
 
 ## Let's Encrypt (HTTP-01)
@@ -9,7 +18,7 @@ Voraussetzungen:
 - Domain zeigt per DNS auf den Server
 - Port 80 ist von außen erreichbar
 - Domain ist öffentlich (keine `.local`, `.test`, IPs)
-- E-Mail-Adresse für ACME
+- E-Mail-Adresse für ACME ist **optional**
 
 Ablauf in der GUI: **Site → TLS & Zertifikat → Ausstellen**. Die Seite **Certificates** dient nur dem manuellen Upload; die Ausstellung erfolgt pro Site.
 
@@ -17,9 +26,23 @@ Ablauf in der GUI: **Site → TLS & Zertifikat → Ausstellen**. Die Seite **Cer
 - Lokale/Test-Domains werden vorher aussortiert (`excluded` in der Antwort).
 - **Wildcards** (`*.example.com`) sind über HTTP-01 **nicht** möglich – dafür ist DNS-01 nötig. Nutze in diesem Fall den manuellen Upload.
 - Erneuerung: Beim Start und danach alle **12 Stunden** prüft Bastion Zertifikate, die in **30 Tagen** ablaufen, und erneuert sie automatisch.
-- ACME-Storage: `/var/lib/bastion/certs/acme`
+- ACME-Speicher: Datenbank (`acme_objects`); bestehende Dateien unter `/var/lib/bastion/certs/acme` werden beim ersten Start einmalig importiert.
+- **Mehrere Worker:** Jeder Worker kann Zertifikate ausstellen und erneuern. ACME-Konto, HTTP-01-Challenge-Tokens und Locks liegen in der gemeinsamen Datenbank; jeder Worker kann die Challenge eines anderen beantworten. Die Zertifikate selbst liegen in `certificates` und werden von allen Workern innerhalb von 60 Sekunden geladen.
+
+## Selbstsignierte Zertifikate
+
+**Certificates → Selbstsigniert erstellen** oder in einer Site unter **TLS & Zertifikat → Self-Signed erstellen**.
+
+- Domainliste (Primary + Aliase) wird als SAN übernommen.
+- Gültigkeit 1–3650 Tage (Default 365).
+- Schlüsseltyp ECDSA P-256 (Default), RSA 2048 oder RSA 4096.
+- Ablage wie manuelle Zertifikate unter `/var/lib/bastion/certs/manual/<uuid>/`.
+- Browser stufen die Zertifikate als nicht vertrauenswürdig ein; nur für interne Tests oder Upstreams geeignet.
+- Beim Erstellen für eine Site wird das Zertifikat direkt der Site zugewiesen.
 
 ## Manueller Upload
+
+- Optional: **CSR** (Certificate Signing Request) als PEM hinterlegen; wird nur aufbewahrt und nicht für TLS verwendet.
 
 **Certificates → Upload**
 
@@ -29,6 +52,45 @@ Ablauf in der GUI: **Site → TLS & Zertifikat → Ausstellen**. Die Seite **Cer
 - **Wildcards** werden unterstützt: `*.example.com` matcht `foo.example.com` (genau eine Ebene).
 - Die Apex-Domain (`example.com`) muss zusätzlich als SAN im Zertifikat stehen, wenn sie bedient werden soll.
 - Beim Löschen eines Zertifikats wird der SNI-Cache bereinigt; danach greift das nächste passende Zertifikat oder das Admin-Bootstrap-Zertifikat.
+
+## Zertifikat bearbeiten
+
+**Certificates → Stift-Symbol**
+
+- **Tenant** kann geändert werden (Superadmin; Tenant-Admins nur innerhalb ihres Tenants).
+- **Auto-Renew** kann umgeschaltet werden.
+- Bei manuellen Zertifikaten kann die **Domain-Bezeichnung** geändert werden.
+- **Zertifikat ersetzen:** Certificate PEM und Private Key PEM beide ausfüllen; leer lassen heißt unverändert. Beide Felder werden gemeinsam validiert und atomar geschrieben.
+- Bei Let's-Encrypt-Zertifikaten ist die Domain durch das Zertifikat vorgegeben.
+
+- **CSR:** vorhandenen CSR herunterladen; ein neuer CSR ersetzt den gespeicherten. Leer lassen = unverändert.
+
+## Speicherung
+
+- Manuelle und selbstsignierte Zertifikate liegen **vollständig in PostgreSQL**
+  (`certificates`): `cert_pem`, `key_pem`, optional `csr_pem`. Metadaten
+  (`issuer`, `not_before`, `not_after`, `source`) sind Spalten.
+- Es gibt kein `certs/manual/<uuid>/` mehr für neue Zertifikate. Beim ersten
+  Start von 1.3.1 werden bestehende Dateien einmalig in die Datenbank gelesen
+  und die Verzeichnisse entfernt.
+- Let's-Encrypt-Zertifikate und der ACME-Status liegen in der Datenbank:
+  Zertifikate in `certificates`, ACME-Konto und Challenge-Tokens in
+  `acme_objects`. Die alten Dateien unter `/var/lib/bastion/certs/acme` werden
+  beim ersten Start einmalig importiert.
+- Vorteil: Jeder Worker kann Zertifikate ausstellen/erneuern und jede
+  HTTP-01-Challenge beantworten; ein gemeinsames Dateisystem ist nicht nötig.
+
+## Ablauf-Benachrichtigungen
+
+Bastion kann vor ablaufenden Zertifikaten per E-Mail warnen. Die Einstellungen liegen unter **Settings → Benachrichtigungen**.
+
+- **SMTP global (Superadmin):** Server, Port, Verschlüsselung (STARTTLS, implizites TLS, keine), Benutzername, Passwort, Absender, Fallback-Empfänger, Standard-Schwelle und ob selbstsignierte Zertifikate einbezogen werden.
+- **Pro Tenant:** Benachrichtigungen an/aus, bis zu 20 Empfänger, Schwelle **10–40 Tage** vor Ablauf.
+- **Fallback:** Hat ein Zertifikat keinen Tenant oder keine Tenant-Empfänger, gilt die E-Mail des Zertifikats bzw. die globalen Fallback-Empfänger.
+- Der Check läuft beim Start und danach alle **6 Stunden**; pro Zertifikat und Ablaufdatum wird genau eine Mail gesendet (Dedupe in `certificate_notices`).
+- Selbstsignierte Zertifikate sind standardmäßig ausgenommen.
+- **Test senden** und **Jetzt prüfen** stehen im Superadmin-Bereich zur Verfügung.
+- SMTP-Zugangsdaten liegen in der Tabelle `system_settings` (JSON); das Passwort wird über die API nie zurückgegeben.
 
 ## Admin-Zertifikat
 

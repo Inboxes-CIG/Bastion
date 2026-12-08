@@ -1,5 +1,14 @@
 # Sites & Templates
 
+![Site-Liste mit Template, Upstream und Status.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/03-sites.png)
+
+*Site-Liste mit Template, Upstream und Status.*
+
+![Templates für wiederverwendbare Site-Einstellungen.](https://raw.githubusercontent.com/wiki/Inboxes-CIG/Bastion/images/de/09-templates.png)
+
+*Templates für wiederverwendbare Site-Einstellungen.*
+
+
 Eine **Site** verbindet eine oder mehrere Domains mit einem Upstream. **Templates** enthalten wiederverwendbare Standardwerte; jede Site kann einzelne Werte überschreiben oder erben. **Locations** überschreiben die Site-Konfiguration zusätzlich für einen Pfad-Prefix.
 
 ## Site-Felder
@@ -10,12 +19,15 @@ Eine **Site** verbindet eine oder mehrere Domains mit einem Upstream. **Template
 | `extra_domains` | Weitere Domains/Aliase, gleicher Upstream |
 | `upstream_url` | Ziel, z. B. `http://127.0.0.1:3000` |
 | `upstream_host` | Optionaler `Host`-Header zum Backend |
+| `upstream_sni_from_host` | Bei HTTPS-Upstreams die **aufgerufene Domain** (bzw. den effektiven Host-Header) als TLS-SNI verwenden; wichtig für Backends mit strikter SNI-Prüfung und Sites mit mehreren Domains |
 | `upstream_insecure_skip_verify` | TLS-Zertifikat des HTTPS-Upstreams ignorieren (nur für selbstsignierte Backends) |
 | `tenant_id` | Mandant |
 | `template_id` | Optionales Template |
 | `cert_id` | Zugeordnetes Zertifikat |
-| `enabled` | Site aktiv/inaktiv (inaktiv → 403) |
+| `enabled` | Site aktiv/inaktiv (inaktiv → stiller Block, `444` im Log) |
 | `auth_enabled` | Per-Site Basic Auth |
+| `waf_mode` | Basis-WAF für XSS/SQLi/LFI: `off`, `audit` (nur loggen) oder `block` (stiller Block) |
+| `custom_filters` | Eigene User-Agent-/Pfad-Regeln; `null` erbt Template-Regeln, eigene Liste ersetzt sie |
 | `cache_enabled` / `cache_ttl` / `cache_max_object_kb` | Response-Cache |
 | `rate_limit_rps` / `rate_limit_burst` | Token-Bucket |
 | `geoip_enabled` / `geoip_mode` / `geoip_countries` | Länderfilter |
@@ -36,8 +48,11 @@ Eine Location gilt für einen Pfad-Prefix und kann fast alles überschreiben, wa
 | `path_prefix` | Pfad, z. B. `/api` oder `/static` |
 | `enabled` | Location aktiv/inaktiv |
 | `upstream_url` / `upstream_host` | Eigenes Backend für diesen Pfad |
+| `upstream_sni_from_host` | TLS-SNI für diesen Pfad aus der aufgerufenen Domain bilden |
 | `upstream_insecure_skip_verify` | TLS-Prüfung zum HTTPS-Upstream deaktivieren |
 | `auth_enabled` | Basic Auth für diesen Pfad |
+| `waf_mode` | WAF-Modus für diesen Pfad (`off`, `audit`, `block`) |
+| `custom_filters` | Eigene Filter für diesen Pfad; `null` erbt Site/Template-Regeln |
 | `auth_users_mode` | `inherit` = Site-Benutzer, `own` = eigene Benutzer der Location |
 | `ip_rules_mode` | `inherit` = Site-Regeln, `own` = eigene Allow/Deny-Regeln |
 | `cache_enabled` / `cache_ttl` / `cache_max_object_kb` | Cache-Override |
@@ -103,13 +118,17 @@ Upstream-Ziele werden beim Speichern **und** beim Request geprüft, um Server-si
 - **Ausnahmen:** die Tenant-Liste `allowed_upstream_hosts` (GUI → Tenants; primäre Pflegestelle), optional `security.upstream.allowed_hosts` (global) oder `security.upstream.allow_private: true`.
 - Beim Anlegen/Bearbeiten: `400` mit `upstream: …`; im Betrieb wird bei jedem Request erneut geprüft (Hostname-Auflösung mit kurzem Cache) und bei Verstoß `502` mit `block_reason=ssrf` geliefert.
 
-> **Beispiel:** Ein Backend im Netz `10.10.20.0/24` funktioniert nur, wenn dieses CIDR in `security.upstream.allowed_hosts` (oder in der Tenant-Allowlist) steht.
+> **Beispiel:** Ein Backend im Netz `10.0.0.0/8` funktioniert nur, wenn dieses CIDR in `security.upstream.allowed_hosts` (oder in der Tenant-Allowlist) steht.
 
 > **HTTPS-Upstream mit selbstsigniertem Zertifikat:** Setze `upstream_insecure_skip_verify` (Site/Location/Template) auf `true`. Damit wird die Zertifikatsprüfung zum Backend deaktiviert. Nur verwenden, wenn der Upstream vertrauenswürdig und das Zertifikat nicht anders lösbar ist.
 
+> **WAF (XSS/SQLi/LFI):** `waf_mode` prüft Query-String, ausgewählte Header und den Request-Body auf häufige XSS-/SQLi-Muster. Zusätzlich erkennt sie Local-File-Inclusion-Muster (Path Traversal, sensible Dateien, Stream-Wrapper, Null-Byte). `audit` schreibt nur `waf_xss`/`waf_sqli` ins Access-Log, `block` schließt den Request still. Das ist eine **Basisprüfung**, kein vollständiger mod_security/CRS-Ersatz; bei false positives zuerst `audit` verwenden. Die Scan-Größe für Bodies ist global über `security.waf.scan_body_kb` (Default 64) steuerbar.
+
+> **Backend mit strikter SNI-Prüfung:** Wenn der Backend-Server SNI und HTTP-`Host` abgleicht (z. B. Apache `SSLPolicy secure`), setze `upstream_sni_from_host: true`. Bastion verbindet dann weiterhin zur `upstream_url`, verwendet aber die jeweils aufgerufene Domain als TLS-SNI — auch bei mehreren Domains/Aliassen einer Site. Ohne diese Option bleibt der Host aus der Upstream-URL die SNI.
+
 ## HTTP/2 und HTTP/3
 
-- **HTTP/2** ist über TLS immer aktiv.
+- **HTTP/2** ist pro Site/Template über `http2_enabled` steuerbar (Default: an). Die Aushandlung erfolgt beim TLS-Handshake per ALPN; Änderungen greifen für **neue** Verbindungen (SNI-Cache max. 10 s). Bei `off` wird HTTP/1.1 ausgehandelt.
 - **HTTP/3** wird beworben, wenn `http3_enabled` (Location/Site/Template) oder global `server.http3` aktiv ist:
 
 ```
@@ -124,9 +143,56 @@ Ist **Force HTTPS** für eine Site oder ein Template aktiv (Default), werden HTT
 
 Admin-Hosts und IP-Adressen werden **immer** auf HTTPS umgeleitet, unabhängig von der Site-Einstellung.
 
+## HTTP-Methoden
+
+Unter **Site → HTTP** bzw. **Template → HTTP** und in jeder Location lässt sich eine Allowlist setzen:
+
+- **Alle Methoden** (Default)
+- **Nur ausgewählte Methoden:** GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS
+- **Inherit** (Site/Location): Wert vom Template bzw. von der Site übernehmen
+
+Nicht erlaubte Methoden beantwortet Bastion mit `405 Method Not Allowed` und einem `Allow`-Header. `HEAD` ist automatisch erlaubt, wenn `GET` erlaubt ist. Location-Regeln überschreiben die Site, diese das Template.
+
+## Weiterleitungen
+
+Unter **Site → Weiterleitungen** und in der Location:
+
+- **Prefix** oder **Exakt** als Treffer
+- Ziel als relativer Pfad (`/neu`) oder absolute `http(s)`-URL
+- Status `301`, `302`, `307`, `308`
+- **Pfad beibehalten** hängt den Rest des Pfads an das Ziel
+- **Query beibehalten** übernimmt die ursprüngliche Query
+
+Der längste passende Prefix gewinnt. Location-Weiterleitungen ersetzen die der Site. Weiterleitungen werden nach den Sicherheitsprüfungen und vor Auth/Cache/Upstream ausgewertet. Selbst-Schleifen werden beim Speichern abgelehnt.
+
+## Wartungsmodus
+
+Unter **Site → Wartung**:
+
+- Wartungsmodus an/aus
+- **Retry-After** in Sekunden (1–86400)
+- Eigene HTML-Seite; leer = eingebaute Standardseite
+- Platzhalter `{{site}}` und `{{retry_after}}`
+
+Antwort ist `503 Service Unavailable` mit `Retry-After` und `Cache-Control: no-store`. Die globale Allowlist und die Site-IP-Allowlist werden weiterhin durchgelassen. Wartung hat Vorrang vor Redirects, Auth, Cache und Upstream; Blacklist/CrowdSec/WAF bleiben vorgeschaltet.
+
+## Bot-Management
+
+Unter **Site → Bots**, **Template → Bots** und in jeder Location:
+
+- **Aus** (Default)
+- **Allowlist:** nur ausgewählte Bots erlauben; alle anderen erkannten Bots werden still mit `444` blockiert
+- **Blocklist:** ausgewählte Bots blockieren
+- Der Katalog umfasst Suche, KI-Crawler, SEO, Social, Monitoring und Security-Scanner.
+- **rDNS-Verifikation:** Googlebot, Bingbot, Applebot und Amazonbot werden per Forward-Confirmed-rDNS geprüft. Mismatch → `bot_spoof` (`444`); DNS-Fehler → fail open.
+- **Allowlistete Bots ausnehmen:** allowlistete Bots werden nicht von Rate Limit und Bad Behavior gezählt.
+- Blockierte Bots erscheinen im Access-Log mit `bot_block` bzw. `bot_spoof` und Status `444`.
+- **Eigene Bots:** pro Template/Site/Location lassen sich Regeln mit Name, User-Agent-Teilstring und Aktion `allow`/`block` definieren. Sie werden vor dem Katalog ausgewertet.
+- Im Template-Editor haben **Bots** und **Filter** eigene Reiter.
+
 ## Statistik (Sites → Statistik)
 
-Die Seite **Statistik** (Seitenleiste unter *Sites*) zeigt je Site eine Kachel mit:
+Die Seite **Statistik** (Seitenleiste unter *Sites*) hat die Tabs **Top-IPs & Agents** (zuerst) und **Übersicht**. Die Übersicht zeigt je Site eine Kachel mit:
 
 - Zugriffen, Blocks und Blockrate im gewählten Zeitraum
 - Statusverteilung (2xx/3xx/4xx/5xx)
@@ -134,28 +200,45 @@ Die Seite **Statistik** (Seitenleiste unter *Sites*) zeigt je Site eine Kachel m
 
 Suche nach Site- oder **Alias-Domain** filtert die Kacheln; angezeigt wird immer die Haupt-Domain. Status und Blockgründe erscheinen als Tabelle mit wechselnden Zeilenfarben.
 
-Zeitraum wählbar: **letzte 24 Stunden**, **letzte 7 Tage**, **letzte 30 Tage** und **Gesamt** (gesamter Aufbewahrungszeitraum der Logs). Nicht-Superadmins sehen nur die Sites ihres Tenants. Datenquelle sind die Tages-Logs unter `/var/lib/bastion/logs`, nicht nur der RAM-Puffer.
+Zeitraum wählbar: **letzte 24 Stunden**, **letzte 7 Tage**, **letzte 30 Tage** und **Gesamt** (gesamter Aufbewahrungszeitraum der Logs). Nicht-Superadmins sehen nur die Sites ihres Tenants. Datenquelle sind die Tages-Logs unter `/var/lib/bastion/logs`, nicht nur der RAM-Puffer. Die Übersicht zeigt maximal **10 Sites pro Seite**; Seitenwechsel laden die nächste Seite serverseitig nach, die Aggregation wird 30 Sekunden gecacht.
+
+### Top-IPs & Agents
+
+Der Tab **Top-IPs & Agents** auf der Statistik-Seite zeigt:
+
+- Top blockierte IPs mit Anzahl, Blockgründen und letztem Zugriff
+- Top erlaubte IPs
+- **Top Agents:** Browser und Werkzeuge mit normalisierten Labels (z. B. `Chrome 157 · Windows`, `curl 8`)
+- **Top Bots:** bekannter Bot-Katalog plus unbekannte Bot-User-Agents, getrennt von den Agents
+- Filter: Zeitraum (1h/24h/7d/30d), Site, IP-Suche, Agent-Suche und Limit (10/25/50)
+
+Die Auswertung liest die Access-Logs und cached das Ergebnis 30 Sekunden. Tenant-Admins sehen nur die Domains ihres Tenants; die API ist `GET /api/v1/stats/top`.
 
 ## Löschen, Deaktivieren und Cache
 
 - **Site löschen** entfernt die Site (Soft-Delete). Der Cache wird **nicht** automatisch geleert.
-- **Site deaktivieren** → alle Requests erhalten `403`.
+- **Site deaktivieren** → alle Requests werden still geschlossen (`444` im Log).
 - **Location deaktivieren** → Fallback auf die Site-Konfiguration.
 - Nach Änderungen an Site oder Locations den Cache im Site-Detail manuell leeren, falls nötig (Location-Änderungen tun das automatisch).
 
-## Aktueller Stand: nicht erzwungene Optionen (v1.0.6)
+## Response-Optionen (wirksam)
 
-Diese Felder sind im Modell und in der GUI vorhanden, werden aber derzeit **nicht** im Request-Pfad angewendet:
+Diese Optionen werden im Request-Pfad angewendet und von **Site → Template** geerbt (Site-Override gewinnt; `null` = erben):
 
-| Option | Tatsächliches Verhalten |
+| Option | Wirkung |
 |---|---|
-| `hsts_enabled` / `hsts_max_age` | Kein `Strict-Transport-Security`-Header |
-| `compression_enabled` | Keine automatische Kompression; nur was der Upstream liefert |
-| `max_body_size_mb` | Keine Begrenzung der Request-Größe |
-| `custom_headers` | Werden nicht gesetzt |
-| `http2_enabled` | HTTP/2 ist immer aktiv; Schalter ohne Wirkung |
-| `websocket_enabled` | Upgrades funktionieren unabhängig vom Schalter |
+| `hsts_enabled` / `hsts_max_age` | `Strict-Transport-Security: max-age=…` auf HTTPS-Antworten (Default: aus; `max-age <= 0` → 1 Jahr) |
+| `compression_enabled` | gzip für geeignete Antworten (Text/JSON/XML/SVG/JS; nicht bei Bildern, Range, SSE, 204/304/101, `no-transform` oder bereits kodiert); `Vary: Accept-Encoding`, ETag wird weak |
+| `max_body_size_mb` | Request-Body-Limit; Überschreitung → `413` (auch bei chunked) |
+| `custom_headers` | Eigene Response-Header als JSON-Objekt, z. B. `{"X-Robots-Tag":"noindex"}`; Site-`null` erbt, `{}` = keine; geschützte Header (u. a. `Content-Length`, `Content-Encoding`, `Connection`, `Upgrade`) werden abgelehnt |
+| `http2_enabled` | HTTP/2 per ALPN (Default: an); `off` → HTTP/1.1 für neue TLS-Verbindungen |
+| `websocket_enabled` | `Upgrade: websocket` erlauben (Default: an); `off` → `403`. WebSockets laufen über HTTP/1.1 (kein RFC-8441-Extended-CONNECT) |
 
-**Wirksam sind:** Upstream, Domains, Locations, Templates/Vererbung, Enabled, Auth, Cache, Rate Limit, GeoIP, HTTP/3 und Force HTTPS.
+- Änderungen an `http2_enabled` greifen für **neue** Verbindungen (SNI-Cache max. 10 s); bestehende Verbindungen behalten ihr Protokoll.
+- HSTS wird nur über HTTPS gesetzt; HTTP-Redirects erhalten keinen HSTS-Header.
+- Kompression und Response-Cache sind kompatibel: der Cache speichert die Variante passend zum `Accept-Encoding`.
+- In der GUI: **Site → Erweitert** bzw. Template-Dialog. Per API sind die Felder Teil des Site-/Template-Payloads (`custom_headers` als JSON-Objekt).
+
+**Wirksam sind außerdem:** Upstream, Domains, Locations, Templates/Vererbung, Enabled, Auth, Cache, Rate Limit, GeoIP, HTTP/3 und Force HTTPS.
 
 Weiter: [Zertifikate](https://github.com/Inboxes-CIG/Bastion/wiki/DE-Zertifikate)
