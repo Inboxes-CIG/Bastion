@@ -5,6 +5,8 @@
 package backup
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +14,8 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/user"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -119,9 +123,25 @@ func SaveState(p Paths, s State) error {
 		return err
 	}
 	tmp := statePath(p) + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o666); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
+	if err != nil {
 		return err
 	}
+	// The mode argument only applies on creation; enforce it for stale temp
+	// files as well. Secrets never live here, but the state must not be
+	// world-writable: it decides whether the daily backup runs.
+	if err := f.Chmod(0o640); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	chgrpBastion(tmp)
 	return os.Rename(tmp, statePath(p))
 }
 
@@ -139,12 +159,19 @@ func acquireLock(p Paths) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, err
 	}
-	// 0666 so both the root cron job and the bastion service (manual run via
-	// the GUI) can inspect and remove the lock.
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
+	// 0640 (group bastion) so both the root cron job and the bastion service
+	// (manual run via the GUI) can inspect the lock without making it
+	// world-writable. Removal is governed by the directory permissions.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
 	if err != nil {
 		return nil, fmt.Errorf("backup already running: %w", err)
 	}
+	if err := f.Chmod(0o640); err != nil {
+		f.Close()
+		_ = os.Remove(path)
+		return nil, err
+	}
+	chgrpBastion(path)
 	fmt.Fprintf(f, "%d\n", os.Getpid())
 	f.Close()
 	return func() { _ = os.Remove(path) }, nil
@@ -330,9 +357,8 @@ func Restore(opts Options, archive string) error {
 	}
 	defer os.RemoveAll(work)
 
-	cmd := exec.Command("tar", "-xzf", archive, "-C", work)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("tar: %v: %s", err, strings.TrimSpace(string(out)))
+	if err := extractArchive(archive, work); err != nil {
+		return err
 	}
 	p := opts.Paths
 	if p.DataDir == "" {
@@ -360,6 +386,129 @@ func Restore(opts Options, archive string) error {
 }
 
 // --- helpers ---
+
+// allowedRestoreRoots lists the only top-level entries a backup archive may
+// contain. Everything else is rejected before anything is written to disk.
+var allowedRestoreRoots = map[string]bool{
+	"db.sql":          true,
+	"manifest.json":   true,
+	"etc-bastion":     true,
+	"var-lib-bastion": true,
+}
+
+// cleanMemberName normalizes a tar member name and rejects absolute paths,
+// parent traversal and entries outside the known backup layout.
+func cleanMemberName(name string) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(name, "/") || strings.HasPrefix(name, "\\") {
+		return "", fmt.Errorf("archive member %q is absolute", name)
+	}
+	clean := path.Clean(name)
+	if clean == "." {
+		return "", nil
+	}
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", fmt.Errorf("archive member %q escapes the restore directory", name)
+	}
+	root := clean
+	if i := strings.IndexByte(clean, '/'); i >= 0 {
+		root = clean[:i]
+	}
+	if !allowedRestoreRoots[root] {
+		return "", fmt.Errorf("archive member %q is outside the allowed paths", name)
+	}
+	return clean, nil
+}
+
+// extractArchive validates and unpacks a .tar.gz in one pass. Only regular
+// files and directories below the allowed roots are accepted; symlinks,
+// hardlinks, devices and path traversal are rejected. This avoids both a
+// check/extract race and GNU tar's less strict member handling.
+func extractArchive(archive, dst string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return fmt.Errorf("archive: %w", err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("gzip: %w", err)
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("tar: %w", err)
+		}
+		name, err := cleanMemberName(hdr.Name)
+		if err != nil {
+			return err
+		}
+		if name == "" {
+			continue
+		}
+		target := filepath.Join(dst, filepath.FromSlash(name))
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			mode := os.FileMode(hdr.Mode).Perm() &^ 0o007
+			if mode == 0 {
+				mode = 0o750
+			}
+			if err := os.MkdirAll(target, mode); err != nil {
+				return err
+			}
+			if err := os.Chmod(target, mode); err != nil {
+				return err
+			}
+		case tar.TypeReg, tar.TypeRegA:
+			mode := os.FileMode(hdr.Mode).Perm() &^ 0o007
+			if mode&0o600 == 0 {
+				mode |= 0o600
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+				return err
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+			if err != nil {
+				return err
+			}
+			if err := out.Chmod(mode); err != nil {
+				out.Close()
+				return err
+			}
+			if _, err := io.Copy(out, tr); err != nil {
+				out.Close()
+				return err
+			}
+			if err := out.Close(); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("archive member %q has unsupported type %q", hdr.Name, hdr.Typeflag)
+		}
+	}
+}
+
+// chgrpBastion gives a file the bastion group when it exists. Failures are
+// ignored: the caller may run unprivileged and the file only needs 0640.
+func chgrpBastion(name string) {
+	g, err := user.LookupGroup("bastion")
+	if err != nil {
+		return
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return
+	}
+	_ = os.Chown(name, -1, gid)
+}
 
 type dbConn struct {
 	args []string
