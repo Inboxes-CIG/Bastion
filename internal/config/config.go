@@ -9,15 +9,17 @@ import (
 
 type Config struct {
 	Server struct {
-		HTTPAddr       string   `yaml:"http_addr"`
-		HTTPSAddr      string   `yaml:"https_addr"`
-		APIAddr        string   `yaml:"api_addr"`
-		AdminHosts     []string `yaml:"admin_hosts"`
-		CORSOrigins    []string `yaml:"cors_origins"`
-		HTTP3          *bool    `yaml:"http3"`
-		TrustedProxies []string `yaml:"trusted_proxies"`
-		WorkerName     string   `yaml:"worker_name"`
-		Master         *bool    `yaml:"master"`
+		HTTPAddr        string   `yaml:"http_addr"`
+		HTTPSAddr       string   `yaml:"https_addr"`
+		APIAddr         string   `yaml:"api_addr"`
+		APIInternalAddr string   `yaml:"api_internal_addr"`
+		MasterAPI       string   `yaml:"master_api"`
+		AdminHosts      []string `yaml:"admin_hosts"`
+		CORSOrigins     []string `yaml:"cors_origins"`
+		HTTP3           *bool    `yaml:"http3"`
+		TrustedProxies  []string `yaml:"trusted_proxies"`
+		WorkerName      string   `yaml:"worker_name"`
+		Master          *bool    `yaml:"master"`
 	} `yaml:"server"`
 	Database struct {
 		URL string `yaml:"url"`

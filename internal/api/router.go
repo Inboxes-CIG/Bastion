@@ -1,7 +1,10 @@
 package api
 
 import (
+	"log"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"time"
 
@@ -52,6 +55,7 @@ type Deps struct {
 	DatabaseURL          string
 	Version              string
 	IsMaster             bool
+	MasterAPI            string
 }
 
 func securityHeaders() gin.HandlerFunc {
@@ -127,6 +131,23 @@ func NewRouter(d Deps) *gin.Engine {
 	iplH := &IPListHandler{DB: d.DB, IPs: d.IPList}
 	extH := &ExternalBlocklistHandler{DB: d.DB, Manager: d.External}
 	cacheH := &CacheHandler{DB: d.DB, Cache: d.Cache}
+	// Workers can read the master's aggregated logs through the master's
+	// internal API. The same token/API-key auth is used; the internal listener
+	// is bound to a private address and restricted by the firewall.
+	var logProxy *httputil.ReverseProxy
+	if d.MasterAPI != "" {
+		if u, err := url.Parse(d.MasterAPI); err == nil && u.Scheme != "" && u.Host != "" {
+			logProxy = httputil.NewSingleHostReverseProxy(u)
+			logProxy.FlushInterval = -1
+			orig := logProxy.Director
+			logProxy.Director = func(req *http.Request) {
+				orig(req)
+				req.Host = u.Host
+			}
+		} else {
+			log.Printf("api: invalid master_api %q", d.MasterAPI)
+		}
+	}
 	backupH := &BackupHandler{Settings: d.Settings, DatabaseURL: d.DatabaseURL, Version: d.Version, IsMaster: d.IsMaster}
 	workerH := &WorkerHandler{DB: d.DB, Current: d.WorkerName}
 
@@ -206,10 +227,17 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.GET("/external-blocklists", auth.RequireRole("superadmin"), extH.List)
 			protected.PUT("/external-blocklists/:id", auth.RequireRole("superadmin"), extH.Update)
 			protected.POST("/external-blocklists/:id/refresh", auth.RequireRole("superadmin"), extH.Refresh)
-			protected.GET("/logs", statsH.Logs)
-			protected.GET("/logs/stream", statsH.LogsStream)
-			protected.GET("/logs/files", statsH.LogFiles)
-			protected.GET("/logs/workers", statsH.LogWorkers)
+			if logProxy != nil {
+				protected.GET("/logs", gin.WrapH(logProxy))
+				protected.GET("/logs/stream", gin.WrapH(logProxy))
+				protected.GET("/logs/files", gin.WrapH(logProxy))
+				protected.GET("/logs/workers", gin.WrapH(logProxy))
+			} else {
+				protected.GET("/logs", statsH.Logs)
+				protected.GET("/logs/stream", statsH.LogsStream)
+				protected.GET("/logs/files", statsH.LogFiles)
+				protected.GET("/logs/workers", statsH.LogWorkers)
+			}
 
 			protected.GET("/roles", roleH.List)
 

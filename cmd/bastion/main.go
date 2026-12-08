@@ -402,6 +402,7 @@ func main() {
 		DatabaseURL:          cfg.Database.URL,
 		Version:              version.Version,
 		IsMaster:             cfg.IsMaster(),
+		MasterAPI:            cfg.Server.MasterAPI,
 	})
 	go func() {
 		sig := make(chan os.Signal, 1)
@@ -410,6 +411,18 @@ func main() {
 		accessLog.Close()
 		os.Exit(0)
 	}()
+
+	// Optional internal API listener for workers (e.g. aggregated logs). The
+	// router is the same and still requires a valid token/API key; bind this
+	// only to a private address and restrict it with the firewall.
+	if internal := cfg.Server.APIInternalAddr; internal != "" {
+		go func() {
+			log.Printf("Bastion internal API listening on %s", internal)
+			if err := http.ListenAndServe(internal, router); err != nil {
+				log.Printf("internal API: %v", err)
+			}
+		}()
+	}
 
 	addr := cfg.Server.APIAddr
 	log.Printf("Bastion API listening on %s", addr)
