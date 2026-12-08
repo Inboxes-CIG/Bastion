@@ -212,11 +212,24 @@ export default function Logs() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-slate-600">
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">{t('Zeit')}</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <div>{t('Zeit')}</div>
+                    <div className="text-[10px] font-normal uppercase tracking-wide text-slate-400">{t('Worker')}</div>
+                  </th>
                   <th className="px-3 py-2.5 font-semibold">Host / {t('Site')}</th>
-                  <th className="px-3 py-2.5 font-semibold">Client IP</th>
-                  <th className="px-3 py-2.5 font-semibold">{t('Methode')}</th>
-                  <th className="px-3 py-2.5 font-semibold">{t('Status')}</th>
+                  <th className="px-3 py-2.5 font-semibold">
+                    <div>Client IP</div>
+                    <div className="text-[10px] font-normal uppercase tracking-wide text-slate-400">{t('Agent')}</div>
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold">
+                    <div>{t('Methode')}</div>
+                    <div className="text-[10px] font-normal uppercase tracking-wide text-slate-400">{t('Pfad')}</div>
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold">
+                    <div>{t('Status')}</div>
+                    <div className="text-[10px] font-normal uppercase tracking-wide text-slate-400">{t('Blockgrund')}</div>
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold text-right">{t('Dauer')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -244,6 +257,7 @@ export default function Logs() {
                         {e.blocked ? <span className="text-rose-600">{e.block_reason || t('blocked')}</span> : (/^(waf_|filter:)/.test(e.block_reason||'') ? <span className="text-amber-600">{e.block_reason}</span> : <span className="text-slate-300">-</span>)}
                       </div>
                     </td>
+                    <td className="px-3 py-2 text-right text-xs text-slate-500 align-top whitespace-nowrap">{e.duration_ms} ms</td>
                   </tr>
                 ))}
               </tbody>
