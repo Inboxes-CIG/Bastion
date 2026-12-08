@@ -21,6 +21,13 @@ const en = {
   'Deutsch': 'German',
   'English': 'English',
   'Sprache & Oberfläche': 'Language & interface',
+  'Standard-Theme': 'Default theme',
+  'System (automatisch)': 'System (automatic)',
+  'Hell': 'Light',
+  'Dunkel': 'Dark',
+  'Gilt für diesen Browser. Der Schalter oben rechts wechselt jederzeit.': 'Applies to this browser. The switch in the top right changes it at any time.',
+  'Hellmodus aktivieren': 'Switch to light mode',
+  'Dunkelmodus aktivieren': 'Switch to dark mode',
 
   // Site statistics
   'Statistik': 'Statistics',

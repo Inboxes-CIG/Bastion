@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import Icon from './Icon.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
+import ThemeToggle from './ThemeToggle.jsx'
 import { me, logout, api, changePassword } from '../api.js'
 import { t } from '../i18n.js'
 
@@ -174,6 +175,7 @@ export default function Layout() {
             <h1 className="text-lg font-semibold text-slate-800">{t(titleFor(loc.pathname))}</h1>
           </div>
           <div className="flex items-center gap-3">
+            <ThemeToggle />
             <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full font-medium">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> {t('Running')}
             </span>

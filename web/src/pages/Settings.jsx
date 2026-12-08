@@ -7,6 +7,7 @@ import NotificationsSettings from '../components/NotificationsSettings.jsx'
 import BadBehaviorSettings from '../components/BadBehaviorSettings.jsx'
 import BackupSettings from '../components/BackupSettings.jsx'
 import { t, currentLang, setLang, LANGS } from '../i18n.js'
+import { getThemePref, setThemePref, THEME_EVENT } from '../theme.js'
 
 function Row({ label, value }) {
   return (
@@ -44,6 +45,7 @@ export default function Settings() {
   const [mfaPassword, setMfaPassword] = useState('')
   const [pw, setPw] = useState({ cur: '', nw: '', nw2: '' })
   const [pwMsg, setPwMsg] = useState('')
+  const [theme, setTheme] = useState(getThemePref())
 
   const loadCerts = () => api('/certificates').then(d=>setCerts(d.data||[])).catch(()=>{})
   const [ver, setVer] = useState(null)
@@ -59,6 +61,12 @@ export default function Settings() {
     loadCerts()
     loadCache()
     api('/version').then(d=>setVer(d.data)).catch(()=>{})
+  }, [])
+
+  useEffect(() => {
+    const sync = () => setTheme(getThemePref())
+    window.addEventListener(THEME_EVENT, sync)
+    return () => window.removeEventListener(THEME_EVENT, sync)
   }, [])
 
   if (!user) return <Spinner />
@@ -167,6 +175,15 @@ export default function Settings() {
                 {LANGS.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
               </Select>
             </Field>
+            <div className="mt-4">
+              <Field label={t('Standard-Theme')} hint={t('Gilt für diesen Browser. Der Schalter oben rechts wechselt jederzeit.')}>
+                <Select value={theme} onChange={e=>{ const v = e.target.value; setThemePref(v); setTheme(v) }}>
+                  <option value="system">{t('System (automatisch)')}</option>
+                  <option value="light">{t('Hell')}</option>
+                  <option value="dark">{t('Dunkel')}</option>
+                </Select>
+              </Field>
+            </div>
           </Card>
 
           <Card title={t('Zwei-Faktor-Authentifizierung (MFA)')} subtitle={t('Optionales TOTP-Login mit gängigen Authenticator-Apps')}>
