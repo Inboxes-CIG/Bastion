@@ -371,8 +371,10 @@ func silentBlock(w http.ResponseWriter) {
 	panic(http.ErrAbortHandler)
 }
 
-// denyAdmin answers blocked admin requests: JSON for API calls, a small HTML
-// page for GUI/document requests.
+// denyAdmin answers blocked admin requests. API clients still get a JSON 403
+// so tooling can report the reason; GUI/document requests are dropped
+// silently (444) without an error page that reveals the admin interface or
+// the block reason.
 func denyAdmin(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -380,9 +382,7 @@ func denyAdmin(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"error":"admin access denied"}`))
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusForbidden)
-	_, _ = w.Write([]byte(`<!doctype html><html lang="de"><meta charset="utf-8"><title>403 – Zugriff verweigert</title><body style="font-family:system-ui,sans-serif;background:#f8fafc;color:#1e293b;padding:3rem;text-align:center"><h1 style="font-size:1.4rem">403 – Zugriff verweigert</h1><p style="color:#64748b">Die Admin-Oberfläche ist für diese IP-Adresse bzw. Herkunft nicht freigegeben.</p></body></html>`))
+	silentBlock(w)
 }
 
 func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
