@@ -8,10 +8,11 @@ import (
 func TestTopStatsSince(t *testing.T) {
 	l := NewWithPersistence(t.TempDir(), "", 100, 30)
 	now := time.Now()
+	countries := map[string]string{"10.0.0.3": "RU"}
 	add := func(ip, domain, reason, ua string, blocked bool) {
 		l.Record(Entry{
 			Time: now, ClientIP: ip, Domain: domain, Host: domain,
-			Status: 200, Blocked: blocked, BlockReason: reason, UserAgent: ua,
+			Status: 200, Blocked: blocked, BlockReason: reason, Country: countries[ip], UserAgent: ua,
 		})
 	}
 	uaGPT := "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)"
@@ -21,7 +22,7 @@ func TestTopStatsSince(t *testing.T) {
 	add("10.0.0.1", "app.test", "bot_block", uaGPT, true)
 	add("10.0.0.2", "app.test", "", uaChrome, false)
 	add("10.0.0.2", "app.test", "", uaGPT, false)
-	add("10.0.0.3", "app.test", "crowdsec", uaChrome, true)
+	add("10.0.0.3", "app.test", "geoip", uaChrome, true)
 	add("10.0.0.4", "other.test", "crowdsec", uaChrome, true)
 	l.Close()
 
@@ -34,6 +35,9 @@ func TestTopStatsSince(t *testing.T) {
 	}
 	if res.BlockedIPs[0].Reasons["waf_lfi"] != 2 || res.BlockedIPs[0].Reasons["bot_block"] != 1 {
 		t.Fatalf("reasons: %+v", res.BlockedIPs[0].Reasons)
+	}
+	if res.BlockedIPs[1].Country != "RU" || res.BlockedIPs[1].Reasons["geoip (RU)"] != 1 {
+		t.Fatalf("blocked country: %+v", res.BlockedIPs[1])
 	}
 	if len(res.AllowedIPs) != 1 || res.AllowedIPs[0].IP != "10.0.0.2" || res.AllowedIPs[0].Count != 2 {
 		t.Fatalf("allowed ips: %+v", res.AllowedIPs)

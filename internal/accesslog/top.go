@@ -15,6 +15,7 @@ import (
 
 type IPStat struct {
 	IP       string           `json:"ip"`
+	Country  string           `json:"country,omitempty"`
 	Count    int64            `json:"count"`
 	Reasons  map[string]int64 `json:"reasons,omitempty"`
 	LastSeen time.Time        `json:"last_seen"`
@@ -53,9 +54,10 @@ type topCacheEntry struct {
 }
 
 type ipCounter struct {
-	count   int64
-	reasons map[string]int64
-	last    time.Time
+	count     int64
+	reasons   map[string]int64
+	countries map[string]int64
+	last      time.Time
 }
 
 // TopStatsSince aggregates the most frequent IPs and agents for the requested
@@ -139,11 +141,13 @@ func (l *Logger) TopStatsSince(q TopQuery) TopStats {
 						blocked[e.ClientIP] = c
 					}
 					c.count++
-					reason := e.BlockReason
-					if reason == "" {
-						reason = "unknown"
+					c.reasons[blockReasonLabel(e)]++
+					if e.Country != "" {
+						if c.countries == nil {
+							c.countries = map[string]int64{}
+						}
+						c.countries[e.Country]++
 					}
-					c.reasons[reason]++
 				} else {
 					allowed[e.ClientIP]++
 				}
@@ -174,7 +178,7 @@ func (l *Logger) TopStatsSince(q TopQuery) TopStats {
 
 	blockedIPs := make([]IPStat, 0, len(blocked))
 	for ip, c := range blocked {
-		blockedIPs = append(blockedIPs, IPStat{IP: ip, Count: c.count, Reasons: c.reasons, LastSeen: lastSeen[ip]})
+		blockedIPs = append(blockedIPs, IPStat{IP: ip, Country: topCountry(c.countries), Count: c.count, Reasons: c.reasons, LastSeen: lastSeen[ip]})
 	}
 	sort.Slice(blockedIPs, func(i, j int) bool {
 		if blockedIPs[i].Count == blockedIPs[j].Count {
@@ -229,6 +233,19 @@ func (l *Logger) TopStatsSince(q TopQuery) TopStats {
 	l.topCache[key] = topCacheEntry{at: time.Now(), stats: res}
 	l.topMu.Unlock()
 	return res
+}
+
+// topCountry returns the most frequent country code for an IP; ties are
+// broken alphabetically so the output is stable.
+func topCountry(counts map[string]int64) string {
+	var best string
+	var max int64
+	for cc, n := range counts {
+		if n > max || (n == max && (best == "" || cc < best)) {
+			best, max = cc, n
+		}
+	}
+	return best
 }
 
 func topDomainAllowed(domains map[string]bool, e Entry) bool {

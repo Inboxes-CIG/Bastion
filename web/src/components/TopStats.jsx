@@ -94,7 +94,10 @@ export default function TopStats() {
             <Card title={t('Top blockierte IPs')} subtitle={t('Nach Anzahl blockierter Anfragen')}>
               <Table columns={[t('IP'), t('Treffer'), t('Gründe'), t('Zuletzt gesehen')]} rows={blocked} empty={t('Keine Daten im Zeitraum.')} renderRow={x => (
                 <tr key={x.ip} className="border-b border-slate-100">
-                  <td className="px-4 py-2 font-mono text-xs text-slate-800">{x.ip}</td>
+                  <td className="px-4 py-2 font-mono text-xs text-slate-800">
+                    {x.ip}
+                    {x.country && <span className="ml-1 font-sans text-[11px] text-slate-500">({x.country})</span>}
+                  </td>
                   <td className="px-4 py-2 text-sm font-medium">{x.count.toLocaleString()}</td>
                   <td className="px-4 py-2">
                     <div className="flex flex-wrap gap-1">
