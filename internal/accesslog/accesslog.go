@@ -1145,6 +1145,40 @@ func (l *Logger) StatsForDomains(since time.Time, domains map[string]bool) Stats
 	return l.statsFor(since, domains, false)
 }
 
+// WarmStats pre-computes the common statistics windows in the background so
+// the first request after a restart does not wait for the log scan. The
+// regular stale-while-revalidate caches keep the values fresh afterwards.
+func (l *Logger) WarmStats(hostToDomain map[string]string) {
+	if l == nil || len(hostToDomain) == 0 {
+		return
+	}
+	go func() {
+		select {
+		case <-time.After(5 * time.Second):
+		case <-l.stopCh:
+			return
+		}
+		l.warmStats(hostToDomain, time.Now())
+	}()
+}
+
+func (l *Logger) warmStats(hostToDomain map[string]string, now time.Time) {
+	l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Limit: 10})
+	for _, d := range []time.Duration{24 * time.Hour, 7 * 24 * time.Hour, 30 * 24 * time.Hour, 0} {
+		var since time.Time
+		if d > 0 {
+			since = now.Add(-d)
+		}
+		l.SiteStatsSince(since, hostToDomain)
+		l.TopStatsSince(TopQuery{Since: since, Limit: 10})
+	}
+	l.mu.RLock()
+	since := l.statsSince
+	l.mu.RUnlock()
+	l.StatsFor(since)
+	l.StatsFor(now.Add(-24 * time.Hour))
+}
+
 type windowCacheEntry struct {
 	at    time.Time
 	stats Stats

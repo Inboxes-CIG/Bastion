@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -107,6 +108,20 @@ func main() {
 	accessLog := accesslog.NewWithPersistence(cfg.Logging.Dir, cfg.Logging.AggregateDir, cfg.Logging.MaxMemory, cfg.Logging.RetentionDays)
 	accessLog.SetWorker(registry.Name)
 	defer accessLog.Close()
+
+	// Warm the common statistics windows in the background so the first
+	// dashboard/statistics request after a restart is served from cache.
+	var warmSites []db.Site
+	if err := database.Select("domain", "extra_domains").Find(&warmSites).Error; err == nil {
+		hostToDomain := make(map[string]string, len(warmSites))
+		for _, s := range warmSites {
+			hostToDomain[strings.ToLower(s.Domain)] = s.Domain
+			for _, d := range s.ExtraDomains {
+				hostToDomain[strings.ToLower(d)] = s.Domain
+			}
+		}
+		accessLog.WarmStats(hostToDomain)
+	}
 
 	cacheEnabled := true
 	if cfg.Cache.Enabled != nil {
