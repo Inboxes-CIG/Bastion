@@ -950,6 +950,9 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		if blocked {
 			entry.Blocked = true
 			entry.BlockReason = "geoip"
+			if entry.Country != "" {
+				entry.BlockReason = "geoip (" + entry.Country + ")"
+			}
 			silentBlock(sw)
 			return
 		}

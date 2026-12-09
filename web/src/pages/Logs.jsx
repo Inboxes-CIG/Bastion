@@ -12,6 +12,12 @@ function statusVariant(code) {
   return 'green'
 }
 
+// Older log lines only store "geoip"; show the country that triggered it.
+function blockReason(e) {
+  if (e.block_reason === 'geoip' && e.country) return `geoip (${e.country})`
+  return e.block_reason
+}
+
 function clientLabel(ua) {
   if (!ua) return ''
   const known = [
@@ -254,7 +260,7 @@ export default function Logs() {
                     <td className="px-3 py-2 align-top">
                       <div><Badge variant={statusVariant(e.status)}>{e.status}</Badge></div>
                       <div className="mt-1 text-[11px]">
-                        {e.blocked ? <span className="text-rose-600">{e.block_reason || t('blocked')}</span> : (/^(waf_|filter:)/.test(e.block_reason||'') ? <span className="text-amber-600">{e.block_reason}</span> : <span className="text-slate-300">-</span>)}
+                        {e.blocked ? <span className="text-rose-600">{blockReason(e) || t('blocked')}</span> : (/^(waf_|filter:)/.test(e.block_reason||'') ? <span className="text-amber-600">{e.block_reason}</span> : <span className="text-slate-300">-</span>)}
                       </div>
                     </td>
                     <td className="px-3 py-2 text-right text-xs text-slate-500 align-top whitespace-nowrap">{e.duration_ms} ms</td>

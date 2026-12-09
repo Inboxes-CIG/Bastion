@@ -846,6 +846,20 @@ type SiteRangeStats struct {
 	ByReason map[string]int64 `json:"by_reason"`
 }
 
+// blockReasonLabel returns the reason shown in logs and statistics. For GeoIP
+// blocks the country code is appended so both views show which country
+// triggered the rule; older lines only contain "geoip".
+func blockReasonLabel(e Entry) string {
+	r := e.BlockReason
+	if r == "geoip" && e.Country != "" {
+		return "geoip (" + e.Country + ")"
+	}
+	if r == "" {
+		return "unknown"
+	}
+	return r
+}
+
 // normalizeHost lowercases a Host header and strips an optional port.
 func normalizeHost(h string) string {
 	h = strings.ToLower(strings.TrimSpace(h))
@@ -930,11 +944,7 @@ func (l *Logger) SiteStatsSince(since time.Time, hostToDomain map[string]string)
 			st.ByStatus[statusLabel(e.Status)]++
 			if e.Blocked {
 				st.Blocked++
-				r := e.BlockReason
-				if r == "" {
-					r = "unknown"
-				}
-				st.ByReason[r]++
+				st.ByReason[blockReasonLabel(e)]++
 			}
 			out[domain] = st
 		}
@@ -1025,7 +1035,7 @@ func (l *Logger) statsFor(since time.Time, domains map[string]bool, cache bool) 
 			byStatusInt[e.Status]++
 			if e.Blocked {
 				blocked++
-				byReason[e.BlockReason]++
+				byReason[blockReasonLabel(e)]++
 				if e.Country != "" {
 					countries[e.Country]++
 				}
