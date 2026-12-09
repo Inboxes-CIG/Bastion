@@ -62,22 +62,96 @@ type ipCounter struct {
 
 // TopStatsSince aggregates the most frequent IPs and agents for the requested
 // time range, optionally limited to tenant/site domains and IP/agent filters.
-// Results are cached for 30 seconds.
+// Results are cached for five minutes.
 func (l *Logger) TopStatsSince(q TopQuery) TopStats {
+	if !q.Since.IsZero() {
+		// Round the window so the cache key stays stable for a few minutes.
+		q.Since = q.Since.Truncate(5 * time.Minute)
+	}
 	if q.Limit <= 0 || q.Limit > 100 {
 		q.Limit = 10
 	}
 	key := topCacheKey(q)
 	l.topMu.Lock()
 	if l.topCache != nil {
-		if e, ok := l.topCache[key]; ok && time.Since(e.at) < 30*time.Second {
-			st := e.stats
+		if e, ok := l.topCache[key]; ok {
+			if time.Since(e.at) < 5*time.Minute {
+				st := e.stats
+				l.topMu.Unlock()
+				return st
+			}
+			// Serve the stale snapshot immediately and refresh in the
+			// background so the statistics page never waits for the scan.
+			stale := e.stats
+			if !l.topRefreshing[key] {
+				if l.topRefreshing == nil {
+					l.topRefreshing = map[string]bool{}
+				}
+				l.topRefreshing[key] = true
+				l.topMu.Unlock()
+				go func() {
+					res := l.computeTopStats(q)
+					l.topMu.Lock()
+					if l.topCache == nil || len(l.topCache) > 500 {
+						l.topCache = map[string]topCacheEntry{}
+					}
+					l.topCache[key] = topCacheEntry{at: time.Now(), stats: res}
+					delete(l.topRefreshing, key)
+					l.topMu.Unlock()
+				}()
+				return stale
+			}
 			l.topMu.Unlock()
-			return st
+			return stale
 		}
 	}
 	l.topMu.Unlock()
+	// No snapshot for this bucket: use the newest snapshot with the same
+	// filters while refreshing, so a bucket rollover never blocks a request.
+	l.topMu.Lock()
+	var best topCacheEntry
+	var bestAt time.Time
+	suffix := key[strings.IndexByte(key, '|'):]
+	for k, e := range l.topCache {
+		if strings.HasSuffix(k, suffix) && e.at.After(bestAt) {
+			best, bestAt = e, e.at
+		}
+	}
+	if !bestAt.IsZero() {
+		stale := best.stats
+		if !l.topRefreshing[key] {
+			if l.topRefreshing == nil {
+				l.topRefreshing = map[string]bool{}
+			}
+			l.topRefreshing[key] = true
+			l.topMu.Unlock()
+			go func() {
+				res := l.computeTopStats(q)
+				l.topMu.Lock()
+				if l.topCache == nil || len(l.topCache) > 500 {
+					l.topCache = map[string]topCacheEntry{}
+				}
+				l.topCache[key] = topCacheEntry{at: time.Now(), stats: res}
+				delete(l.topRefreshing, key)
+				l.topMu.Unlock()
+			}()
+			return stale
+		}
+		l.topMu.Unlock()
+		return stale
+	}
+	l.topMu.Unlock()
+	res := l.computeTopStats(q)
+	l.topMu.Lock()
+	if l.topCache == nil || len(l.topCache) > 500 {
+		l.topCache = map[string]topCacheEntry{}
+	}
+	l.topCache[key] = topCacheEntry{at: time.Now(), stats: res}
+	l.topMu.Unlock()
+	return res
+}
 
+func (l *Logger) computeTopStats(q TopQuery) TopStats {
 	l.mu.Lock()
 	dir := l.dir
 	l.mu.Unlock()
@@ -225,13 +299,6 @@ func (l *Logger) TopStatsSince(q TopQuery) TopStats {
 	res.AllowedIPs = allowedIPs
 	res.Agents = buildAgentList(agents)
 	res.Bots = buildAgentList(bots)
-
-	l.topMu.Lock()
-	if l.topCache == nil || len(l.topCache) > 500 {
-		l.topCache = map[string]topCacheEntry{}
-	}
-	l.topCache[key] = topCacheEntry{at: time.Now(), stats: res}
-	l.topMu.Unlock()
 	return res
 }
 

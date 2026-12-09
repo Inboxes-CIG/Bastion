@@ -95,9 +95,8 @@ type Logger struct {
 	sites            map[string]*SiteStat
 	blockedCountries map[string]int64
 
-	windowCachedAt time.Time
-	windowSinceMin int64
-	windowStats    Stats
+	windowCache      map[int64]windowCacheEntry
+	windowRefreshing map[int64]bool
 
 	dir          string
 	aggregateDir string
@@ -125,8 +124,14 @@ type Logger struct {
 	topMu    sync.Mutex
 	topCache map[string]topCacheEntry
 
-	siteStatsMu    sync.Mutex
-	siteStatsCache map[string]siteStatsCacheEntry
+	siteStatsMu         sync.Mutex
+	siteStatsCache      map[string]siteStatsCacheEntry
+	siteStatsRefreshing map[string]bool
+
+	siteDayMu    sync.Mutex
+	siteDayCache map[string]siteDayEntry
+
+	topRefreshing map[string]bool
 }
 
 func New(capacity int) *Logger {
@@ -879,81 +884,103 @@ type siteStatsCacheEntry struct {
 	stats map[string]SiteRangeStats
 }
 
+// siteDayEntry caches the full-day aggregation of one completed log file for
+// a fixed host mapping. Completed day files are immutable, so a size check is
+// enough to invalidate the rare late rsyslog write.
+type siteDayEntry struct {
+	size  int64
+	at    time.Time
+	stats map[string]SiteRangeStats
+}
+
 // SiteStatsSince aggregates log entries per canonical site domain since the
 // given time. hostToDomain maps every hostname (primary domain and alias
 // domains, lowercase) to the site's primary domain. Entries that were blocked
 // before the site lookup (blacklist, CrowdSec) carry no Domain and are
 // attributed via their Host header. A zero since means "everything retained".
-// Results are cached for 30 seconds.
+// Completed day files are cached; only the current day and the boundary day
+// are re-read. Results are cached for two minutes.
 func (l *Logger) SiteStatsSince(since time.Time, hostToDomain map[string]string) map[string]SiteRangeStats {
-	out := map[string]SiteRangeStats{}
-	dir := l.readDir()
-	if dir == "" || len(hostToDomain) == 0 {
-		return out
+	if len(hostToDomain) == 0 {
+		return map[string]SiteRangeStats{}
+	}
+	if !since.IsZero() {
+		// Round the window so the cache key stays stable for a few minutes
+		// instead of changing every minute.
+		since = since.Truncate(5 * time.Minute)
 	}
 	key := siteStatsKey(since, hostToDomain)
+	hostKey := siteHostKey(hostToDomain)
 	l.siteStatsMu.Lock()
 	if l.siteStatsCache != nil {
-		if e, ok := l.siteStatsCache[key]; ok && time.Since(e.at) < 30*time.Second {
-			st := e.stats
+		if e, ok := l.siteStatsCache[key]; ok {
+			if time.Since(e.at) < 2*time.Minute {
+				st := e.stats
+				l.siteStatsMu.Unlock()
+				return st
+			}
+			// Serve the stale snapshot immediately and refresh in the
+			// background so a statistics request never waits for the scan.
+			stale := e.stats
+			if !l.siteStatsRefreshing[key] {
+				if l.siteStatsRefreshing == nil {
+					l.siteStatsRefreshing = map[string]bool{}
+				}
+				l.siteStatsRefreshing[key] = true
+				l.siteStatsMu.Unlock()
+				go func() {
+					out := l.computeSiteStatsSince(since, hostToDomain)
+					l.siteStatsMu.Lock()
+					if l.siteStatsCache == nil || len(l.siteStatsCache) > 50 {
+						l.siteStatsCache = map[string]siteStatsCacheEntry{}
+					}
+					l.siteStatsCache[key] = siteStatsCacheEntry{at: time.Now(), stats: out}
+					delete(l.siteStatsRefreshing, key)
+					l.siteStatsMu.Unlock()
+				}()
+				return stale
+			}
 			l.siteStatsMu.Unlock()
-			return st
+			return stale
 		}
 	}
 	l.siteStatsMu.Unlock()
-
-	files, _ := l.Files()
-	for _, f := range files {
-		if !since.IsZero() {
-			name := strings.TrimSuffix(strings.TrimPrefix(f.Name, "access-"), ".jsonl")
-			if d, err := time.ParseInLocation("2006-01-02", name, time.Local); err == nil {
-				if d.AddDate(0, 0, 1).Before(since) {
-					continue
+	// No snapshot for this bucket: use the newest snapshot for the same host
+	// mapping while refreshing, so a bucket rollover never blocks a request.
+	l.siteStatsMu.Lock()
+	var best siteStatsCacheEntry
+	var bestAt time.Time
+	suffix := "|" + hostKey
+	for k, e := range l.siteStatsCache {
+		if strings.HasSuffix(k, suffix) && e.at.After(bestAt) {
+			best, bestAt = e, e.at
+		}
+	}
+	if !bestAt.IsZero() {
+		stale := best.stats
+		if !l.siteStatsRefreshing[key] {
+			if l.siteStatsRefreshing == nil {
+				l.siteStatsRefreshing = map[string]bool{}
+			}
+			l.siteStatsRefreshing[key] = true
+			l.siteStatsMu.Unlock()
+			go func() {
+				out := l.computeSiteStatsSince(since, hostToDomain)
+				l.siteStatsMu.Lock()
+				if l.siteStatsCache == nil || len(l.siteStatsCache) > 50 {
+					l.siteStatsCache = map[string]siteStatsCacheEntry{}
 				}
-			}
+				l.siteStatsCache[key] = siteStatsCacheEntry{at: time.Now(), stats: out}
+				delete(l.siteStatsRefreshing, key)
+				l.siteStatsMu.Unlock()
+			}()
+			return stale
 		}
-		fh, err := os.Open(filepath.Join(dir, f.Name))
-		if err != nil {
-			continue
-		}
-		sc := bufio.NewScanner(fh)
-		sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-		for sc.Scan() {
-			var e Entry
-			if json.Unmarshal(sc.Bytes(), &e) != nil {
-				continue
-			}
-			if e.Admin {
-				continue
-			}
-			if !since.IsZero() && e.Time.Before(since) {
-				continue
-			}
-			domain := hostToDomain[strings.ToLower(e.Domain)]
-			if domain == "" {
-				domain = hostToDomain[normalizeHost(e.Host)]
-			}
-			if domain == "" {
-				continue
-			}
-			st, ok := out[domain]
-			if !ok {
-				st = SiteRangeStats{ByStatus: map[string]int64{}, ByReason: map[string]int64{}}
-			}
-			st.Total++
-			st.ByStatus[statusLabel(e.Status)]++
-			if e.Blocked {
-				st.Blocked++
-				st.ByReason[blockReasonLabel(e)]++
-			}
-			out[domain] = st
-		}
-		_ = fh.Close()
+		l.siteStatsMu.Unlock()
+		return stale
 	}
-	for d, st := range out {
-		st.Allowed = st.Total - st.Blocked
-		out[d] = st
-	}
+	l.siteStatsMu.Unlock()
+	out := l.computeSiteStatsSince(since, hostToDomain)
 	l.siteStatsMu.Lock()
 	if l.siteStatsCache == nil || len(l.siteStatsCache) > 50 {
 		l.siteStatsCache = map[string]siteStatsCacheEntry{}
@@ -963,16 +990,151 @@ func (l *Logger) SiteStatsSince(since time.Time, hostToDomain map[string]string)
 	return out
 }
 
-func siteStatsKey(since time.Time, hostToDomain map[string]string) string {
+func (l *Logger) computeSiteStatsSince(since time.Time, hostToDomain map[string]string) map[string]SiteRangeStats {
+	out := map[string]SiteRangeStats{}
+	dir := l.readDir()
+	if dir == "" {
+		return out
+	}
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	hostKey := siteHostKey(hostToDomain)
+	files, _ := l.Files()
+	for _, f := range files {
+		dayStart, ok := logFileDay(f.Name)
+		if !ok {
+			continue
+		}
+		dayEnd := dayStart.AddDate(0, 0, 1)
+		if !since.IsZero() && !dayEnd.After(since) {
+			continue
+		}
+		path := filepath.Join(dir, f.Name)
+		fullDay := since.IsZero() || !dayStart.Before(since)
+		if fullDay && dayStart.Before(today) {
+			// A completed day: reuse the cached aggregate.
+			mergeSiteStats(out, l.siteDayStats(path, f.Name, hostKey, hostToDomain))
+			continue
+		}
+		scanSiteStatsFile(path, since, hostToDomain, out)
+	}
+	for d, st := range out {
+		st.Allowed = st.Total - st.Blocked
+		out[d] = st
+	}
+	return out
+}
+
+// siteDayStats returns the cached full-day aggregate for one file. The file
+// size is part of the cache key so a late rsyslog append is picked up.
+func (l *Logger) siteDayStats(path, name, hostKey string, hostToDomain map[string]string) map[string]SiteRangeStats {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	key := name + "|" + hostKey
+	l.siteDayMu.Lock()
+	defer l.siteDayMu.Unlock()
+	if l.siteDayCache == nil {
+		l.siteDayCache = map[string]siteDayEntry{}
+	}
+	if e, ok := l.siteDayCache[key]; ok && e.size == fi.Size() {
+		return e.stats
+	}
+	stats := map[string]SiteRangeStats{}
+	scanSiteStatsFile(path, time.Time{}, hostToDomain, stats)
+	if len(l.siteDayCache) > 200 {
+		for k, e := range l.siteDayCache {
+			if time.Since(e.at) > 2*time.Hour {
+				delete(l.siteDayCache, k)
+			}
+		}
+		if len(l.siteDayCache) > 200 {
+			l.siteDayCache = map[string]siteDayEntry{}
+		}
+	}
+	l.siteDayCache[key] = siteDayEntry{size: fi.Size(), at: time.Now(), stats: stats}
+	return stats
+}
+
+func scanSiteStatsFile(path string, since time.Time, hostToDomain map[string]string, out map[string]SiteRangeStats) {
+	fh, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer fh.Close()
+	sc := bufio.NewScanner(fh)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		var e Entry
+		if json.Unmarshal(sc.Bytes(), &e) != nil {
+			continue
+		}
+		if e.Admin {
+			continue
+		}
+		if !since.IsZero() && e.Time.Before(since) {
+			continue
+		}
+		domain := hostToDomain[strings.ToLower(e.Domain)]
+		if domain == "" {
+			domain = hostToDomain[normalizeHost(e.Host)]
+		}
+		if domain == "" {
+			continue
+		}
+		st, ok := out[domain]
+		if !ok {
+			st = SiteRangeStats{ByStatus: map[string]int64{}, ByReason: map[string]int64{}}
+		}
+		st.Total++
+		st.ByStatus[statusLabel(e.Status)]++
+		if e.Blocked {
+			st.Blocked++
+			st.ByReason[blockReasonLabel(e)]++
+		}
+		out[domain] = st
+	}
+}
+
+func mergeSiteStats(dst, src map[string]SiteRangeStats) {
+	for domain, s := range src {
+		cur, ok := dst[domain]
+		if !ok {
+			cur = SiteRangeStats{ByStatus: map[string]int64{}, ByReason: map[string]int64{}}
+		}
+		cur.Total += s.Total
+		cur.Blocked += s.Blocked
+		for k, v := range s.ByStatus {
+			cur.ByStatus[k] += v
+		}
+		for k, v := range s.ByReason {
+			cur.ByReason[k] += v
+		}
+		dst[domain] = cur
+	}
+}
+
+func logFileDay(name string) (time.Time, bool) {
+	n := strings.TrimSuffix(strings.TrimPrefix(name, "access-"), ".jsonl")
+	d, err := time.ParseInLocation("2006-01-02", n, time.Local)
+	return d, err == nil
+}
+
+func siteHostKey(hostToDomain map[string]string) string {
 	keys := make([]string, 0, len(hostToDomain))
 	for k := range hostToDomain {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	return fmt.Sprintf("%d|%s", since.Unix()/60, strings.Join(keys, ","))
+	return strings.Join(keys, ",")
 }
 
-// StatsFor aggregates persisted log entries since the given time (max 30s cache).
+func siteStatsKey(since time.Time, hostToDomain map[string]string) string {
+	return fmt.Sprintf("%d|%s", since.Unix()/60, siteHostKey(hostToDomain))
+}
+
+// StatsFor aggregates persisted log entries since the given time (max 2m cache).
 func (l *Logger) StatsFor(since time.Time) Stats {
 	return l.statsFor(since, nil, true)
 }
@@ -983,16 +1145,95 @@ func (l *Logger) StatsForDomains(since time.Time, domains map[string]bool) Stats
 	return l.statsFor(since, domains, false)
 }
 
+type windowCacheEntry struct {
+	at    time.Time
+	stats Stats
+}
+
 func (l *Logger) statsFor(since time.Time, domains map[string]bool, cache bool) Stats {
-	l.mu.Lock()
+	if !since.IsZero() {
+		// Round the window so the cache key stays stable for a few minutes.
+		since = since.Truncate(5 * time.Minute)
+	}
+	if !cache {
+		return l.computeStatsFor(since, domains)
+	}
 	sinceMin := since.Unix() / 60
-	if cache && !l.windowCachedAt.IsZero() && time.Since(l.windowCachedAt) < 30*time.Second &&
-		l.windowSinceMin == sinceMin {
-		st := l.windowStats
+	l.mu.Lock()
+	if l.windowCache == nil {
+		l.windowCache = map[int64]windowCacheEntry{}
+	}
+	if e, ok := l.windowCache[sinceMin]; ok {
+		if time.Since(e.at) < 2*time.Minute {
+			st := e.stats
+			l.mu.Unlock()
+			return st
+		}
+		stale := e.stats
+		if !l.windowRefreshing[sinceMin] {
+			if l.windowRefreshing == nil {
+				l.windowRefreshing = map[int64]bool{}
+			}
+			l.windowRefreshing[sinceMin] = true
+			l.mu.Unlock()
+			go func() {
+				st := l.computeStatsFor(since, domains)
+				l.mu.Lock()
+				l.windowCache[sinceMin] = windowCacheEntry{at: time.Now(), stats: st}
+				delete(l.windowRefreshing, sinceMin)
+				l.mu.Unlock()
+			}()
+			return stale
+		}
 		l.mu.Unlock()
-		return st
+		return stale
+	}
+	// No snapshot for this bucket: use the newest existing snapshot while
+	// refreshing, so a bucket rollover never blocks a dashboard request.
+	var best windowCacheEntry
+	var bestAt time.Time
+	for _, e := range l.windowCache {
+		if e.at.After(bestAt) {
+			best, bestAt = e, e.at
+		}
+	}
+	if !bestAt.IsZero() {
+		stale := best.stats
+		if !l.windowRefreshing[sinceMin] {
+			if l.windowRefreshing == nil {
+				l.windowRefreshing = map[int64]bool{}
+			}
+			l.windowRefreshing[sinceMin] = true
+			l.mu.Unlock()
+			go func() {
+				st := l.computeStatsFor(since, domains)
+				l.mu.Lock()
+				l.windowCache[sinceMin] = windowCacheEntry{at: time.Now(), stats: st}
+				delete(l.windowRefreshing, sinceMin)
+				l.mu.Unlock()
+			}()
+			return stale
+		}
+		l.mu.Unlock()
+		return stale
 	}
 	l.mu.Unlock()
+	st := l.computeStatsFor(since, domains)
+	l.mu.Lock()
+	if len(l.windowCache) > 48 {
+		cutoff := time.Now().Add(-30 * time.Minute)
+		for k, e := range l.windowCache {
+			if e.at.Before(cutoff) {
+				delete(l.windowCache, k)
+			}
+		}
+	}
+	l.windowCache[sinceMin] = windowCacheEntry{at: time.Now(), stats: st}
+	l.mu.Unlock()
+	return st
+}
+
+func (l *Logger) computeStatsFor(since time.Time, domains map[string]bool) Stats {
 	dir := l.readDir()
 
 	st := Stats{ByStatus: map[string]int64{}, ByReason: map[string]int64{}}
@@ -1088,12 +1329,6 @@ func (l *Logger) statsFor(since time.Time, domains map[string]bool, cache bool) 
 	if d := time.Since(since).Seconds(); d > 0 {
 		st.RPS = float64(total) / d
 	}
-
-	l.mu.Lock()
-	l.windowStats = st
-	l.windowCachedAt = time.Now()
-	l.windowSinceMin = sinceMin
-	l.mu.Unlock()
 	return st
 }
 
