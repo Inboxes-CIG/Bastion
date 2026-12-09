@@ -1,6 +1,7 @@
 package accesslog
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -73,5 +74,37 @@ func TestTopStatsSince(t *testing.T) {
 	res = l.TopStatsSince(TopQuery{Since: now.Add(-time.Hour), Domains: map[string]bool{"app.test": true}, Limit: 1})
 	if len(res.BlockedIPs) != 1 || len(res.AllowedIPs) != 1 || len(res.Agents) != 1 || len(res.Bots) != 1 {
 		t.Fatalf("limit: %+v", res)
+	}
+}
+
+func TestPruneTopIPsKeepsHeaviest(t *testing.T) {
+	blocked := map[string]*ipCounter{}
+	allowed := map[string]int64{}
+	lastSeen := map[string]time.Time{}
+	now := time.Now()
+	ipFor := func(i int) string {
+		return fmt.Sprintf("10.%d.%d.%d", (i>>16)&255, (i>>8)&255, i&255)
+	}
+	total := 2*topMaxIPs + 100
+	for i := 0; i < total; i++ {
+		ip := ipFor(i)
+		blocked[ip] = &ipCounter{count: int64(i), reasons: map[string]int64{}}
+		lastSeen[ip] = now
+	}
+	allowed["192.0.2.1"] = 1
+	lastSeen["192.0.2.1"] = now
+
+	pruneTopIPs(blocked, allowed, lastSeen)
+	if len(blocked) != topMaxIPs {
+		t.Fatalf("blocked entries = %d, want %d", len(blocked), topMaxIPs)
+	}
+	if _, ok := blocked[ipFor(total-1)]; !ok {
+		t.Fatalf("heaviest IP was pruned")
+	}
+	if _, ok := allowed["192.0.2.1"]; !ok {
+		t.Fatalf("allowed IP was pruned")
+	}
+	if len(lastSeen) != topMaxIPs+1 {
+		t.Fatalf("lastSeen entries = %d, want %d", len(lastSeen), topMaxIPs+1)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -1177,6 +1178,9 @@ func (l *Logger) warmStats(hostToDomain map[string]string, now time.Time) {
 	l.mu.RUnlock()
 	l.StatsFor(since)
 	l.StatsFor(now.Add(-24 * time.Hour))
+	// The warmup scans large log ranges and builds temporary maps. Return the
+	// freed pages to the OS instead of keeping the peak heap resident.
+	debug.FreeOSMemory()
 }
 
 type windowCacheEntry struct {

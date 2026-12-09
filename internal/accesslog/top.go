@@ -13,6 +13,15 @@ import (
 	"github.com/inboxes-cig/bastion/internal/bot"
 )
 
+const (
+	// Bound the transient aggregation maps. The top lists only need the
+	// heavy hitters; without a cap a 30-day scan keeps every IP and agent in
+	// memory until the scan finishes. Pruning keeps the highest counts, so
+	// the top entries stay accurate while the peak heap stays bounded.
+	topMaxIPs    = 20000
+	topMaxAgents = 5000
+)
+
 type IPStat struct {
 	IP       string           `json:"ip"`
 	Country  string           `json:"country,omitempty"`
@@ -228,6 +237,9 @@ func (l *Logger) computeTopStats(q TopQuery) TopStats {
 				if e.Time.After(lastSeen[e.ClientIP]) {
 					lastSeen[e.ClientIP] = e.Time
 				}
+				if len(blocked) > 2*topMaxIPs || len(allowed) > 2*topMaxIPs {
+					pruneTopIPs(blocked, allowed, lastSeen)
+				}
 			}
 
 			ai := cachedAgentInfo(e.UserAgent, uaCache)
@@ -244,6 +256,9 @@ func (l *Logger) computeTopStats(q TopQuery) TopStats {
 				a.Count++
 				if e.Time.After(a.LastSeen) {
 					a.LastSeen = e.Time
+				}
+				if len(target) > 2*topMaxAgents {
+					pruneAgentStats(target, topMaxAgents)
 				}
 			}
 		}
@@ -300,6 +315,77 @@ func (l *Logger) computeTopStats(q TopQuery) TopStats {
 	res.Agents = buildAgentList(agents)
 	res.Bots = buildAgentList(bots)
 	return res
+}
+
+func pruneTopIPs(blocked map[string]*ipCounter, allowed map[string]int64, lastSeen map[string]time.Time) {
+	pruneBlocked(blocked, topMaxIPs)
+	pruneAllowed(allowed, topMaxIPs)
+	for ip := range lastSeen {
+		if _, ok := blocked[ip]; ok {
+			continue
+		}
+		if _, ok := allowed[ip]; ok {
+			continue
+		}
+		delete(lastSeen, ip)
+	}
+}
+
+func pruneBlocked(m map[string]*ipCounter, max int) {
+	if len(m) <= max {
+		return
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if m[keys[i]].count == m[keys[j]].count {
+			return keys[i] < keys[j]
+		}
+		return m[keys[i]].count > m[keys[j]].count
+	})
+	for _, k := range keys[max:] {
+		delete(m, k)
+	}
+}
+
+func pruneAllowed(m map[string]int64, max int) {
+	if len(m) <= max {
+		return
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if m[keys[i]] == m[keys[j]] {
+			return keys[i] < keys[j]
+		}
+		return m[keys[i]] > m[keys[j]]
+	})
+	for _, k := range keys[max:] {
+		delete(m, k)
+	}
+}
+
+func pruneAgentStats(m map[string]*AgentStat, max int) {
+	if len(m) <= max {
+		return
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if m[keys[i]].Count == m[keys[j]].Count {
+			return keys[i] < keys[j]
+		}
+		return m[keys[i]].Count > m[keys[j]].Count
+	})
+	for _, k := range keys[max:] {
+		delete(m, k)
+	}
 }
 
 // topCountry returns the most frequent country code for an IP; ties are
