@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { api, getUser } from '../api.js'
+import { api, getUser, getToken } from '../api.js'
 import { Button, Input, Select, Field, Card, Toggle, Spinner, Alert, Badge, MultiSelect, Modal, Textarea } from '../components/UI.jsx'
 import Icon from '../components/Icon.jsx'
 import FilterEditor from '../components/FilterEditor.jsx'
@@ -389,6 +389,25 @@ export default function SiteDetail() {
     nav('/sites')
   }
 
+  const exportMd = async () => {
+    try {
+      const token = getToken()
+      const res = await fetch('/api/v1/sites/' + id + '/export', {
+        headers: token ? { Authorization: 'Bearer ' + token } : {},
+      })
+      if (!res.ok) throw new Error(res.statusText || 'Export fehlgeschlagen')
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'site-' + (form.domain || 'site') + '.md'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch (e) { setErr('Export: ' + e.message) }
+  }
+
   if (loading) return <Spinner />
 
   return (
@@ -402,6 +421,7 @@ export default function SiteDetail() {
           </div>
         </div>
         <div className="flex gap-2">
+          {!isNew && <Button variant="secondary" onClick={exportMd}><Icon name="download" className="w-4 h-4" stroke /> {t('Markdown exportieren')}</Button>}
           {!isNew && <Button variant="danger" onClick={del}><Icon name="trash" className="w-4 h-4" stroke /> {t('Löschen')}</Button>}
           <Button onClick={save} disabled={saving}>{saving?t('Speichern...'):(isNew?t('Erstellen'):t('Speichern'))}</Button>
         </div>

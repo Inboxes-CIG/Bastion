@@ -93,6 +93,7 @@ const en = {
   'Gespeichert.': 'Saved.',
   'Abbrechen': 'Cancel',
   'Löschen': 'Delete',
+  'Markdown exportieren': 'Export Markdown',
   'Bearbeiten': 'Edit',
   'Hinzufügen': 'Add',
   'Erstellen': 'Create',

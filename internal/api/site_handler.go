@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/inboxes-cig/bastion/internal/audit"
 	"github.com/inboxes-cig/bastion/internal/auth"
+	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/db"
 	"github.com/inboxes-cig/bastion/internal/httpheaders"
 	"github.com/inboxes-cig/bastion/internal/traffic"
@@ -16,6 +17,8 @@ import (
 
 type SiteHandler struct {
 	DB                   *gorm.DB
+	Cache                *cache.Cache
+	Version              string
 	AllowPrivateUpstream bool
 	AllowedUpstreamHosts []string
 }

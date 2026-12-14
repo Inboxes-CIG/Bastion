@@ -113,7 +113,7 @@ func NewRouter(d Deps) *gin.Engine {
 	roleH := &RoleHandler{DB: d.DB}
 	certH := &CertHandler{DB: d.DB, Certs: d.Certs}
 	tmplH := &TemplateHandler{DB: d.DB, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
-	siteH := &SiteHandler{DB: d.DB, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
+	siteH := &SiteHandler{DB: d.DB, Cache: d.Cache, Version: d.Version, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
 	locH := &LocationHandler{DB: d.DB, Cache: d.Cache, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
 	geoipH := &GeoIPHandler{DB: d.DB}
 	statsH := &StatsHandler{DB: d.DB, Log: d.Log}
@@ -287,6 +287,7 @@ func NewRouter(d Deps) *gin.Engine {
 
 			protected.GET("/sites", siteH.List)
 			protected.GET("/sites/:id", siteH.Get)
+			protected.GET("/sites/:id/export", siteH.Export)
 			protected.POST("/sites", auth.RequireRole("superadmin", "tenant_admin"), siteH.Create)
 			protected.PUT("/sites/:id", auth.RequireRole("superadmin", "tenant_admin"), siteH.Update)
 			protected.DELETE("/sites/:id", auth.RequireRole("superadmin", "tenant_admin"), siteH.Delete)
