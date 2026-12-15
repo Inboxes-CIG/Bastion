@@ -24,6 +24,7 @@ export default function WAF() {
   const [cfg, setCfg] = useState(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [tab, setTab] = useState('settings')
 
   const [filters, setFilters] = useState({ range: '24h', action: '', site: '', rule: '', ip: '', q: '' })
   const [audit, setAudit] = useState(null)
@@ -51,8 +52,8 @@ export default function WAF() {
   }
 
   useEffect(() => {
-    loadAudit(offset, filters)
-  }, [offset, filters])
+    if (tab === 'audit') loadAudit(offset, filters)
+  }, [tab, offset, filters])
 
   const save = async () => {
     setMsg(''); setBusy(true)
@@ -96,6 +97,19 @@ export default function WAF() {
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-1 border-b border-slate-200">
+        {[
+          { id: 'settings', label: t('Einstellungen') },
+          { id: 'audit', label: t('Audit-Log') },
+        ].map(x => (
+          <button key={x.id} onClick={() => setTab(x.id)}
+            className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === x.id ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+            {x.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'settings' && (
       <Card title={t('WAF-Engine')} subtitle={t('Regex-WAF (Standard) oder Coraza mit OWASP Core Rule Set')}>
         {cfg.engine === 'coraza' ? (
           cfg.engine_ready ? (
@@ -145,7 +159,9 @@ export default function WAF() {
           </div>
         </div>
       </Card>
+      )}
 
+      {tab === 'audit' && (
       <Card title={t('Coraza Audit-Log')} subtitle={t('Regel-Treffer des Coraza/OWASP-CRS-Moduls')}>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
           <Field label={t('Zeitraum')}>
@@ -181,7 +197,7 @@ export default function WAF() {
         </div>
 
         <div className="mt-4 overflow-x-auto">
-          {auditBusy && !audit ? <Spinner /> : (
+          {!audit ? <Spinner /> : (
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 text-left text-slate-600">
@@ -232,6 +248,7 @@ export default function WAF() {
           <Button variant="secondary" size="sm" disabled={offset + 100 >= total || auditBusy} onClick={() => setOffset(offset + 100)}>{t('Weiter')}</Button>
         </div>
       </Card>
+      )}
     </div>
   )
 }

@@ -749,6 +749,8 @@ const en = {
   'IP': 'IP',
   'Status': 'Status',
   'WAF': 'WAF',
+  'Einstellungen': 'Settings',
+  'Audit-Log': 'Audit log',
   'WAF-Engine': 'WAF engine',
   'WAF-Engine, Coraza/OWASP CRS und Audit-Log': 'WAF engine, Coraza/OWASP CRS and audit log',
   'Regex-WAF (Standard)': 'Regex WAF (default)',
