@@ -101,8 +101,8 @@ func (h *WAFHandler) UpdateSettings(c *gin.Context) {
 		BadRequest(c, "anomaly_threshold must be between 1 and 100")
 		return
 	}
-	if req.RequestBodyLimitKB < 1 || req.RequestBodyLimitKB > 10240 {
-		BadRequest(c, "request_body_limit_kb must be between 1 and 10240")
+	if req.RequestBodyLimitKB < 1 || req.RequestBodyLimitKB > settings.MaxRequestBodyLimitKB {
+		BadRequest(c, "request_body_limit_kb must be between 1 and "+strconv.Itoa(settings.MaxRequestBodyLimitKB))
 		return
 	}
 	if req.AuditRetentionDays < 1 || req.AuditRetentionDays > 365 {

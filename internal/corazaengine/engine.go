@@ -53,8 +53,8 @@ func (c Config) normalize() Config {
 	if c.AnomalyThreshold < 1 || c.AnomalyThreshold > 100 {
 		c.AnomalyThreshold = 5
 	}
-	if c.RequestBodyLimitKB < 1 || c.RequestBodyLimitKB > 10240 {
-		c.RequestBodyLimitKB = 128
+	if c.RequestBodyLimitKB < 1 || c.RequestBodyLimitKB > settings.MaxRequestBodyLimitKB {
+		c.RequestBodyLimitKB = settings.DefaultRequestBodyLimitKB
 	}
 	c.DisabledRuleIDs = strings.TrimSpace(c.DisabledRuleIDs)
 	c.CustomRules = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(c.CustomRules, "\r\n", "\n"), "\r", "\n"))
@@ -227,7 +227,7 @@ func buildWAF(cfg Config, block bool) (coraza.WAF, error) {
 	if block {
 		mode = "On"
 	}
-	limit := cfg.RequestBodyLimitKB * 1024
+	limit := int64(cfg.RequestBodyLimitKB) * 1024
 	inMemory := limit
 	if inMemory > 128*1024 {
 		inMemory = 128 * 1024
@@ -270,20 +270,98 @@ Include @owasp_crs/*.conf
 // recordingBody keeps a copy of the bytes Coraza reads from the request body.
 // After processing, the original stream is reconstructed from the recorded
 // prefix and the unread remainder, independent of the transaction lifetime.
+// Bodies above a small in-memory threshold are spooled to a temporary file so
+// inspected uploads do not keep large buffers in RAM.
+const recordingMemoryLimit = 1 << 20 // 1 MiB
+
 type recordingBody struct {
-	r   io.ReadCloser
-	buf bytes.Buffer
+	r    io.ReadCloser
+	dir  string
+	buf  bytes.Buffer
+	file *os.File
+	path string
 }
 
 func (b *recordingBody) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
 	if n > 0 {
-		_, _ = b.buf.Write(p[:n])
+		if werr := b.record(p[:n]); werr != nil {
+			return n, werr
+		}
 	}
 	return n, err
 }
 
+func (b *recordingBody) record(p []byte) error {
+	if b.file == nil && b.dir != "" && b.buf.Len()+len(p) > recordingMemoryLimit {
+		if f, err := os.CreateTemp(b.dir, "bastion-body-*"); err == nil {
+			if _, werr := f.Write(b.buf.Bytes()); werr == nil {
+				b.file = f
+				b.path = f.Name()
+				b.buf.Reset()
+			} else {
+				_ = f.Close()
+				_ = os.Remove(f.Name())
+			}
+		}
+	}
+	if b.file != nil {
+		_, err := b.file.Write(p)
+		return err
+	}
+	_, err := b.buf.Write(p)
+	return err
+}
+
 func (b *recordingBody) Close() error { return nil }
+
+func (b *recordingBody) replay() io.ReadCloser {
+	if b.file != nil {
+		if _, err := b.file.Seek(0, io.SeekStart); err == nil {
+			path := b.path
+			b.path = ""
+			// On Unix, unlink immediately so an early blocked request cannot
+			// leave the spool file behind even if the body is not consumed.
+			if err := os.Remove(path); err == nil {
+				path = ""
+			}
+			return &replayBody{reader: io.MultiReader(b.file, b.r), orig: b.r, file: b.file, path: path}
+		}
+		_ = b.file.Close()
+		if b.path != "" {
+			_ = os.Remove(b.path)
+		}
+		return b.r
+	}
+	return &replayBody{reader: io.MultiReader(bytes.NewReader(b.buf.Bytes()), b.r), orig: b.r}
+}
+
+type replayBody struct {
+	reader io.Reader
+	orig   io.ReadCloser
+	file   *os.File
+	path   string
+}
+
+func (b *replayBody) Read(p []byte) (int, error) { return b.reader.Read(p) }
+
+func (b *replayBody) Close() error {
+	var err error
+	if b.orig != nil {
+		if cerr := b.orig.Close(); cerr != nil {
+			err = cerr
+		}
+	}
+	if b.file != nil {
+		_ = b.file.Close()
+		b.file = nil
+	}
+	if b.path != "" {
+		_ = os.Remove(b.path)
+		b.path = ""
+	}
+	return err
+}
 
 // Process runs one request through the audit or blocking Coraza instance.
 // The request body is restored so the upstream still receives it.
@@ -296,6 +374,7 @@ func (e *Engine) Process(r *http.Request, clientIP string, block bool) Result {
 	if block {
 		waf = e.block
 	}
+	dataDir := e.cfg.DataDir
 	e.mu.RUnlock()
 	if waf == nil {
 		return Result{}
@@ -327,7 +406,7 @@ func (e *Engine) Process(r *http.Request, clientIP string, block bool) Result {
 	it = tx.ProcessRequestHeaders()
 	if it == nil {
 		if tx.IsRequestBodyAccessible() && r.Body != nil && r.Body != http.NoBody {
-			rec = &recordingBody{r: r.Body}
+			rec = &recordingBody{r: r.Body, dir: dataDir}
 			r.Body = rec
 			it, _, _ = tx.ReadRequestBodyFrom(r.Body)
 			if it == nil {
@@ -340,7 +419,7 @@ func (e *Engine) Process(r *http.Request, clientIP string, block bool) Result {
 
 	tx.ProcessLogging()
 	if rec != nil {
-		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(rec.buf.Bytes()), rec.r))
+		r.Body = rec.replay()
 	}
 	if it != nil {
 		res.Interrupted = true
@@ -350,10 +429,11 @@ func (e *Engine) Process(r *http.Request, clientIP string, block bool) Result {
 	for _, m := range tx.MatchedRules() {
 		rule := m.Rule()
 		sev := rule.Severity().String()
-		if sev == "unknown" && hasRuleTag(rule.Tags(), "OWASP_CRS") {
-			// Skip CRS meta/anomaly-scoring rules; the detection rules carry
-			// the useful rule ID, message and severity for the audit log.
-			// Custom rules without an explicit severity stay visible.
+		if sev == "unknown" && (hasRuleTag(rule.Tags(), "OWASP_CRS") || (rule.ID() >= 900000 && rule.ID() < 1000000)) {
+			// Skip CRS meta/anomaly-scoring and setup rules; the detection
+			// rules carry the useful rule ID, message and severity for the
+			// audit log. Custom rules (IDs >= 1000000 recommended) without an
+			// explicit severity stay visible.
 			continue
 		}
 		res.Matches = append(res.Matches, Match{

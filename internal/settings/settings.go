@@ -20,6 +20,11 @@ const (
 	keyBackup        = "backup"
 )
 
+const (
+	DefaultRequestBodyLimitKB = 128
+	MaxRequestBodyLimitKB     = 1048576 // 1 GiB, matches Coraza's hard limit
+)
+
 // Notifications is the global SMTP configuration plus defaults for
 // certificates that have no tenant.
 type Notifications struct {
@@ -139,8 +144,8 @@ func (w *WAFConfig) normalize() {
 	if w.AnomalyThreshold < 1 || w.AnomalyThreshold > 100 {
 		w.AnomalyThreshold = 5
 	}
-	if w.RequestBodyLimitKB < 1 || w.RequestBodyLimitKB > 10240 {
-		w.RequestBodyLimitKB = 128
+	if w.RequestBodyLimitKB < 1 || w.RequestBodyLimitKB > MaxRequestBodyLimitKB {
+		w.RequestBodyLimitKB = DefaultRequestBodyLimitKB
 	}
 	w.DisabledRuleIDs = strings.TrimSpace(w.DisabledRuleIDs)
 	w.CustomRules = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(w.CustomRules, "\r\n", "\n"), "\r", "\n"))

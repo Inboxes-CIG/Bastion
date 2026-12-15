@@ -3,6 +3,7 @@ package corazaengine
 import (
 	"io"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -189,5 +190,54 @@ func TestCorazaUpdateKeepsLastValidRules(t *testing.T) {
 	}
 	if req() {
 		t.Fatal("custom rule still active after disabling its ID")
+	}
+}
+
+func TestCorazaMaxBodyLimitValidates(t *testing.T) {
+	if err := Validate(Config{DataDir: t.TempDir(), RequestBodyLimitKB: 1048576}); err != nil {
+		t.Fatalf("1 GiB body limit rejected: %v", err)
+	}
+}
+
+func TestRecordingBodySpoolsAndRestores(t *testing.T) {
+	dir := t.TempDir()
+	body := strings.Repeat("x", 2*1024*1024+123)
+	rec := &recordingBody{r: io.NopCloser(strings.NewReader(body)), dir: dir}
+	prefix := make([]byte, 1536*1024)
+	if _, err := io.ReadFull(rec, prefix); err != nil {
+		t.Fatalf("read recorded prefix: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read spool dir: %v", err)
+	}
+	spooled := false
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "bastion-body-") {
+			spooled = true
+		}
+	}
+	if !spooled {
+		t.Fatal("expected large body to be spooled to disk")
+	}
+	replay := rec.replay()
+	got, err := io.ReadAll(replay)
+	if err != nil {
+		t.Fatalf("read replayed body: %v", err)
+	}
+	if string(got) != body {
+		t.Fatalf("body not restored: got %d bytes, want %d", len(got), len(body))
+	}
+	if err := replay.Close(); err != nil {
+		t.Fatalf("close replay body: %v", err)
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read spool dir after close: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "bastion-body-") {
+			t.Fatalf("spool file left behind: %s", entry.Name())
+		}
 	}
 }

@@ -766,7 +766,7 @@ const en = {
   'Anomalie-Schwellwert': 'Anomaly threshold',
   'CRS blockiert, wenn der Inbound-Score diesen Wert erreicht.': 'CRS blocks when the inbound score reaches this value.',
   'Request-Body-Limit (KB)': 'Request body limit (KB)',
-  'Maximaler Body-Anteil, den Coraza inspiziert.': 'Maximum body portion inspected by Coraza.',
+  'Maximaler Body-Anteil, den Coraza inspiziert (1–1048576 KB, max. 1 GB).': 'Maximum body portion inspected by Coraza (1–1048576 KB, max. 1 GB).',
   'Coraza-Audit-Log aktiv': 'Coraza audit log enabled',
   'Audit-Aufbewahrung (Tage)': 'Audit retention (days)',
   'Audit-Einträge werden asynchron in der Tabelle waf_logs gespeichert und können Request-Pfade und Treffer-Daten enthalten. Das Audit-Log wird nur für Coraza-Treffer geschrieben; die Regex-WAF schreibt weiterhin nur ins Access-Log.': 'Audit entries are stored asynchronously in the waf_logs table and may contain request paths and match data. The audit log is only written for Coraza matches; the regex WAF keeps logging to the access log only.',

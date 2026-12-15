@@ -142,8 +142,8 @@ export default function WAF() {
             <Field label={t('Anomalie-Schwellwert')} hint={t('CRS blockiert, wenn der Inbound-Score diesen Wert erreicht.')}>
               <Input type="number" min="1" max="100" value={cfg.anomaly_threshold || 5} onChange={e => setCfg({ ...cfg, anomaly_threshold: Number(e.target.value) })} />
             </Field>
-            <Field label={t('Request-Body-Limit (KB)')} hint={t('Maximaler Body-Anteil, den Coraza inspiziert.')}>
-              <Input type="number" min="1" max="10240" value={cfg.request_body_limit_kb || 128} onChange={e => setCfg({ ...cfg, request_body_limit_kb: Number(e.target.value) })} />
+            <Field label={t('Request-Body-Limit (KB)')} hint={t('Maximaler Body-Anteil, den Coraza inspiziert (1–1048576 KB, max. 1 GB).')}>
+              <Input type="number" min="1" max="1048576" value={cfg.request_body_limit_kb || 128} onChange={e => setCfg({ ...cfg, request_body_limit_kb: Number(e.target.value) })} />
             </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
