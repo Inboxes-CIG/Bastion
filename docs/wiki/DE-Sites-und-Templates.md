@@ -186,6 +186,7 @@ Unter **Site → Bots**, **Template → Bots** und in jeder Location:
 - Der Katalog umfasst Suche, KI-Crawler, SEO, Social, Monitoring und Security-Scanner.
 - **rDNS-Verifikation:** Googlebot, Bingbot, Applebot und Amazonbot werden per Forward-Confirmed-rDNS geprüft. Mismatch → `bot_spoof` (`444`); DNS-Fehler → fail open.
 - **Allowlistete Bots ausnehmen:** allowlistete Bots werden nicht von Rate Limit und Bad Behavior gezählt.
+- **Allowlistete Bots von GeoIP ausnehmen:** allowlistete, verifizierte Bots werden vom GeoIP-Filter (Länderliste und GeoIP-Regeln) ausgenommen. Standard: aus.
 - Blockierte Bots erscheinen im Access-Log mit `bot_block` bzw. `bot_spoof` und Status `444`.
 - **Eigene Bots:** pro Template/Site/Location lassen sich Regeln mit Name, User-Agent-Teilstring und Aktion `allow`/`block` definieren. Sie werden vor dem Katalog ausgewertet.
 - Im Template-Editor haben **Bots** und **Filter** eigene Reiter.

@@ -75,22 +75,27 @@ func TestListAndIDs(t *testing.T) {
 func TestEffectivePolicy(t *testing.T) {
 	yes, no := true, false
 	eff := EffectivePolicy(
-		"allowlist", []string{"gptbot"}, nil, &no, nil,
-		"blocklist", nil, []string{"ahrefsbot"}, &yes, &yes,
-		"off", nil, nil, nil, nil,
+		"allowlist", []string{"gptbot"}, nil, &no, nil, &yes,
+		"blocklist", nil, []string{"ahrefsbot"}, &yes, &yes, nil,
+		"off", nil, nil, nil, nil, nil,
 	)
-	if eff.Mode != "allowlist" || len(eff.Allow) != 1 || eff.Verify || eff.Exempt != true {
+	if eff.Mode != "allowlist" || len(eff.Allow) != 1 || eff.Verify || eff.Exempt != true || eff.GeoExempt != true {
 		t.Fatalf("location policy: %+v", eff)
 	}
-	eff = EffectivePolicy("inherit", nil, nil, nil, nil,
-		"blocklist", nil, []string{"ahrefsbot"}, &yes, &no,
-		"off", nil, nil, nil, nil)
-	if eff.Mode != "blocklist" || eff.Block[0] != "ahrefsbot" || !eff.Verify || eff.Exempt {
+	eff = EffectivePolicy("inherit", nil, nil, nil, nil, nil,
+		"blocklist", nil, []string{"ahrefsbot"}, &yes, &no, &no,
+		"allowlist", []string{"googlebot"}, nil, nil, nil, &yes)
+	if eff.Mode != "blocklist" || eff.Block[0] != "ahrefsbot" || !eff.Verify || eff.Exempt || eff.GeoExempt {
 		t.Fatalf("site policy: %+v", eff)
 	}
-	eff = EffectivePolicy("", nil, nil, nil, nil, "", nil, nil, nil, nil,
-		"allowlist", []string{"googlebot"}, nil, nil, nil)
-	if eff.Mode != "allowlist" || eff.Allow[0] != "googlebot" || !eff.Verify || !eff.Exempt {
+	eff = EffectivePolicy("", nil, nil, nil, nil, nil, "", nil, nil, nil, nil, nil,
+		"allowlist", []string{"googlebot"}, nil, nil, nil, &yes)
+	if eff.Mode != "allowlist" || eff.Allow[0] != "googlebot" || !eff.Verify || !eff.Exempt || !eff.GeoExempt {
 		t.Fatalf("template policy: %+v", eff)
+	}
+	eff = EffectivePolicy("", nil, nil, nil, nil, nil, "", nil, nil, nil, nil, nil,
+		"off", nil, nil, nil, nil, nil)
+	if eff.GeoExempt {
+		t.Fatalf("default geo exemption must be off: %+v", eff)
 	}
 }

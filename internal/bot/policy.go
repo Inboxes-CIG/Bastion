@@ -8,11 +8,12 @@ import (
 )
 
 type Effective struct {
-	Mode   string
-	Allow  []string
-	Block  []string
-	Verify bool
-	Exempt bool
+	Mode      string
+	Allow     []string
+	Block     []string
+	Verify    bool
+	Exempt    bool
+	GeoExempt bool
 }
 
 func NormalizeMode(mode, def string, allowInherit bool) (string, error) {
@@ -61,9 +62,9 @@ func NormalizeIDs(ids []string) ([]string, error) {
 
 // EffectivePolicy resolves bot settings from location, site and template.
 func EffectivePolicy(
-	locMode string, locAllow, locBlock []string, locVerify, locExempt *bool,
-	siteMode string, siteAllow, siteBlock []string, siteVerify, siteExempt *bool,
-	tmplMode string, tmplAllow, tmplBlock []string, tmplVerify, tmplExempt *bool,
+	locMode string, locAllow, locBlock []string, locVerify, locExempt, locGeoExempt *bool,
+	siteMode string, siteAllow, siteBlock []string, siteVerify, siteExempt, siteGeoExempt *bool,
+	tmplMode string, tmplAllow, tmplBlock []string, tmplVerify, tmplExempt, tmplGeoExempt *bool,
 ) Effective {
 	out := Effective{Mode: "off", Verify: true, Exempt: true}
 	if m, err := NormalizeMode(locMode, "inherit", true); err == nil && m != "inherit" {
@@ -88,6 +89,14 @@ func EffectivePolicy(
 		out.Exempt = *siteExempt
 	case tmplExempt != nil:
 		out.Exempt = *tmplExempt
+	}
+	switch {
+	case locGeoExempt != nil:
+		out.GeoExempt = *locGeoExempt
+	case siteGeoExempt != nil:
+		out.GeoExempt = *siteGeoExempt
+	case tmplGeoExempt != nil:
+		out.GeoExempt = *tmplGeoExempt
 	}
 	return out
 }

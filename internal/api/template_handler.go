@@ -83,6 +83,7 @@ type templateRequest struct {
 	BotBlock                   []string           `json:"bot_block"`
 	BotVerify                  *bool              `json:"bot_verify"`
 	BotExempt                  *bool              `json:"bot_exempt"`
+	BotGeoExempt               *bool              `json:"bot_geo_exempt"`
 	CustomBotsMode             string             `json:"custom_bots_mode"`
 	CustomBots                 []db.CustomBot     `json:"custom_bots"`
 	CustomHeaders              map[string]string  `json:"custom_headers"`
@@ -187,6 +188,7 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		BotBlock:                   botBlock,
 		BotVerify:                  req.BotVerify,
 		BotExempt:                  req.BotExempt,
+		BotGeoExempt:               req.BotGeoExempt,
 		CustomBotsMode:             customBotsMode,
 		CustomBots:                 customBots,
 		CustomHeaders:              customHeaders,
@@ -296,6 +298,9 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 	}
 	if req.BotExempt != nil {
 		t.BotExempt = req.BotExempt
+	}
+	if req.BotGeoExempt != nil {
+		t.BotGeoExempt = req.BotGeoExempt
 	}
 	if req.CustomBotsMode != "" || req.CustomBots != nil {
 		mode, rules, err := normalizeCustomBots(req.CustomBotsMode, req.CustomBots, false)

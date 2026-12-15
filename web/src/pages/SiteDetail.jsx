@@ -29,7 +29,7 @@ function emptyForm() {
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
     cache_force: null, cache_allow_cookie: null, auth_enabled: null, waf_mode: null, waf_engine: 'inherit',
     methods_mode: 'inherit', allowed_methods: [], redirects: [],
-    bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null,
+    bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null, bot_geo_exempt: null,
     custom_bots_mode: 'inherit', custom_bots: [],
     maintenance_enabled: false, maintenance_page: '', maintenance_retry_after: 3600,
     custom_filters: null, custom_headers: null,
@@ -46,7 +46,7 @@ function emptyLocation() {
     geoip_enabled: null, geoip_mode: null, geoip_countries: null,
     http3_enabled: null,
     methods_mode: 'inherit', allowed_methods: [], redirects: null,
-    bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null,
+    bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null, bot_geo_exempt: null,
     custom_bots_mode: 'inherit', custom_bots: [],
   }
 }
@@ -93,6 +93,7 @@ const SITE_DEFAULTS = {
   bot_mode: 'off',
   bot_verify: true,
   bot_exempt: true,
+  bot_geo_exempt: false,
   custom_bots_mode: 'own',
 }
 
@@ -226,7 +227,7 @@ export default function SiteDetail() {
       cache_enabled: s.cache_enabled, cache_ttl: s.cache_ttl, cache_max_object_kb: s.cache_max_object_kb,
       cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled, waf_mode: s.waf_mode, waf_engine: s.waf_engine || 'inherit',
       methods_mode: s.methods_mode || 'inherit', allowed_methods: s.allowed_methods || [], redirects: s.redirects || [],
-      bot_mode: s.bot_mode || 'inherit', bot_allow: s.bot_allow || [], bot_block: s.bot_block || [], bot_verify: s.bot_verify ?? null, bot_exempt: s.bot_exempt ?? null,
+      bot_mode: s.bot_mode || 'inherit', bot_allow: s.bot_allow || [], bot_block: s.bot_block || [], bot_verify: s.bot_verify ?? null, bot_exempt: s.bot_exempt ?? null, bot_geo_exempt: s.bot_geo_exempt ?? null,
       custom_bots_mode: s.custom_bots_mode || 'inherit', custom_bots: s.custom_bots || [],
       maintenance_enabled: !!s.maintenance_enabled, maintenance_page: s.maintenance_page || '', maintenance_retry_after: s.maintenance_retry_after || 3600,
       custom_filters: s.custom_filters ?? null, custom_headers: s.custom_headers ?? null,
@@ -403,6 +404,7 @@ export default function SiteDetail() {
         bot_block: locForm.bot_block || [],
         bot_verify: locForm.bot_verify,
         bot_exempt: locForm.bot_exempt,
+        bot_geo_exempt: locForm.bot_geo_exempt,
         custom_bots_mode: locForm.custom_bots_mode || 'inherit',
         custom_bots: locForm.custom_bots || [],
         redirects: locForm.redirects,
@@ -423,6 +425,7 @@ export default function SiteDetail() {
   const siteBotBlock = (form.bot_mode && form.bot_mode !== 'inherit') ? (form.bot_block || []) : (tmpl?.bot_block || [])
   const siteBotVerify = form.bot_verify ?? tmpl?.bot_verify ?? true
   const siteBotExempt = form.bot_exempt ?? tmpl?.bot_exempt ?? true
+  const siteBotGeoExempt = form.bot_geo_exempt ?? tmpl?.bot_geo_exempt ?? false
   const siteCustomBotsMode = (form.custom_bots_mode && form.custom_bots_mode !== 'inherit') ? form.custom_bots_mode : (tmpl?.custom_bots_mode || 'own')
   const siteCustomBots = (form.custom_bots_mode && form.custom_bots_mode !== 'inherit') ? (form.custom_bots || []) : (tmpl?.custom_bots || [])
 
@@ -901,13 +904,14 @@ export default function SiteDetail() {
               block={form.bot_block}
               verify={form.bot_verify ?? tmpl?.bot_verify ?? true}
               exempt={form.bot_exempt ?? tmpl?.bot_exempt ?? true}
+              geoExempt={form.bot_geo_exempt ?? tmpl?.bot_geo_exempt ?? false}
               inherited={{ mode: tmpl?.bot_mode || 'off', allow: tmpl?.bot_allow || [], block: tmpl?.bot_block || [] }}
               customBotsMode={form.custom_bots_mode}
               customBots={form.custom_bots}
               inheritedCustomBots={tmpl?.custom_bots || []}
-              onChange={({ mode, allow, block, verify, exempt, customBotsMode, customBots }) => setForm({
+              onChange={({ mode, allow, block, verify, exempt, geoExempt, customBotsMode, customBots }) => setForm({
                 ...form, bot_mode: mode, bot_allow: allow, bot_block: block,
-                bot_verify: verify, bot_exempt: exempt,
+                bot_verify: verify, bot_exempt: exempt, bot_geo_exempt: geoExempt,
                 custom_bots_mode: customBotsMode, custom_bots: customBots,
               })}
             />
@@ -1054,13 +1058,14 @@ export default function SiteDetail() {
                   block={locForm.bot_block}
                   verify={locForm.bot_verify ?? siteBotVerify}
                   exempt={locForm.bot_exempt ?? siteBotExempt}
+                  geoExempt={locForm.bot_geo_exempt ?? siteBotGeoExempt}
                   inherited={{ mode: siteBotMode, allow: siteBotAllow, block: siteBotBlock }}
                   customBotsMode={locForm.custom_bots_mode}
                   customBots={locForm.custom_bots}
                   inheritedCustomBots={siteCustomBots}
-                  onChange={({ mode, allow, block, verify, exempt, customBotsMode, customBots }) => setLocForm({
+                  onChange={({ mode, allow, block, verify, exempt, geoExempt, customBotsMode, customBots }) => setLocForm({
                     ...locForm, bot_mode: mode, bot_allow: allow, bot_block: block,
-                    bot_verify: verify, bot_exempt: exempt,
+                    bot_verify: verify, bot_exempt: exempt, bot_geo_exempt: geoExempt,
                     custom_bots_mode: customBotsMode, custom_bots: customBots,
                   })}
                 />

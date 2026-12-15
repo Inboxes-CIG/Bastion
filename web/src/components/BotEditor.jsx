@@ -102,7 +102,7 @@ function CustomBotRules({ rules, onChange }) {
 }
 
 export default function BotEditor({
-  bots, mode, allow, block, verify, exempt, onChange,
+  bots, mode, allow, block, verify, exempt, geoExempt, onChange,
   allowInherit = true, inherited,
   customBotsMode, customBots, inheritedCustomBots,
 }) {
@@ -118,6 +118,7 @@ export default function BotEditor({
   const emit = (patch) => onChange({
     mode: current, allow: selectedAllow, block: selectedBlock,
     verify: verify !== false, exempt: exempt !== false,
+    geoExempt: geoExempt === true,
     customBotsMode: customMode, customBots: customList,
     ...patch,
   })
@@ -127,6 +128,7 @@ export default function BotEditor({
   const setBlock = (v) => emit({ block: v })
   const setVerify = (v) => emit({ verify: v })
   const setExempt = (v) => emit({ exempt: v })
+  const setGeoExempt = (v) => emit({ geoExempt: v })
   const setCustomMode = (v) => emit({ customBotsMode: v })
   const setCustomBots = (v) => emit({ customBots: v })
 
@@ -190,6 +192,7 @@ export default function BotEditor({
       <div className="flex flex-wrap gap-6">
         <Toggle checked={verify !== false} onChange={setVerify} label={t('rDNS-Verifikation')} />
         <Toggle checked={exempt !== false} onChange={setExempt} label={t('Allowlistete Bots von Rate Limit und Bad Behavior ausnehmen')} />
+        <Toggle checked={geoExempt === true} onChange={setGeoExempt} label={t('Allowlistete Bots von GeoIP ausnehmen')} />
       </div>
       <Alert variant="info">{t('Google, Bing, Apple und Amazon werden per Forward-Confirmed-rDNS geprüft. DNS-Fehler = fail open; Mismatch = bot_spoof.')}</Alert>
     </div>

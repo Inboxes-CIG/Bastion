@@ -481,6 +481,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	allowed := false
 	siteAllowedForBan := false
 	botExempted := false
+	botGeoExempted := false
 	peerIP := remoteIP(r)
 	incomingForwarded := (r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "") && s.Trusted.IsTrusted(peerIP)
 	defer func() {
@@ -754,22 +755,23 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Bot policy (location overrides site, then template). Allowlisted bots
-	// can be exempted from rate limiting and bad-behavior counting.
+	// can be exempted from rate limiting, bad-behavior counting and GeoIP.
 	if !allowed {
 		var tplBotMode string
 		var tplBotAllow, tplBotBlock []string
-		var tplBotVerify, tplBotExempt *bool
+		var tplBotVerify, tplBotExempt, tplBotGeoExempt *bool
 		if tmpl != nil {
 			tplBotMode = tmpl.BotMode
 			tplBotAllow = tmpl.BotAllow
 			tplBotBlock = tmpl.BotBlock
 			tplBotVerify = tmpl.BotVerify
 			tplBotExempt = tmpl.BotExempt
+			tplBotGeoExempt = tmpl.BotGeoExempt
 		}
 		policy := bot.EffectivePolicy(
-			loc.BotMode, loc.BotAllow, loc.BotBlock, loc.BotVerify, loc.BotExempt,
-			site.BotMode, site.BotAllow, site.BotBlock, site.BotVerify, site.BotExempt,
-			tplBotMode, tplBotAllow, tplBotBlock, tplBotVerify, tplBotExempt,
+			loc.BotMode, loc.BotAllow, loc.BotBlock, loc.BotVerify, loc.BotExempt, loc.BotGeoExempt,
+			site.BotMode, site.BotAllow, site.BotBlock, site.BotVerify, site.BotExempt, site.BotGeoExempt,
+			tplBotMode, tplBotAllow, tplBotBlock, tplBotVerify, tplBotExempt, tplBotGeoExempt,
 		)
 		var tplCustomMode string
 		var tplCustom []db.CustomBot
@@ -792,6 +794,9 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			if policy.Exempt {
 				botExempted = true
+			}
+			if policy.GeoExempt {
+				botGeoExempted = true
 			}
 		} else if info := bot.Detect(r.UserAgent()); info != nil {
 			allowListed := bot.Contains(policy.Allow, info.ID)
@@ -825,6 +830,9 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			if policy.Exempt && allowListed && verification != bot.Spoofed {
 				botExempted = true
+			}
+			if policy.GeoExempt && allowListed && verification != bot.Spoofed {
+				botGeoExempted = true
 			}
 		}
 	}
@@ -1017,23 +1025,12 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			} else if tmpl != nil {
 				countries = tmpl.GeoIPCountries
 			}
-			inList := false
-			for _, c := range countries {
-				if strings.EqualFold(c, cc) {
-					inList = true
-					break
-				}
-			}
-			if mode == "block" {
-				blocked = inList
-			} else if mode == "allow" && len(countries) > 0 && !inList {
-				blocked = true
-			}
+			blocked = geoCountryBlocked(mode, countries, cc)
 		}
-		if !blocked {
+		if !blocked && !botGeoExempted {
 			blocked = geoip.EvaluateRules(s.DB, s.GeoIP, entry.ClientIP, site.TenantID.String(), site.ID.String())
 		}
-		if blocked {
+		if shouldBlockGeoIP(blocked, botGeoExempted) {
 			entry.Blocked = true
 			entry.BlockReason = "geoip"
 			if entry.Country != "" {
@@ -1340,6 +1337,27 @@ func notModifiedSince(header, lastModified string) bool {
 		return false
 	}
 	return !lm.After(ims)
+}
+
+func geoCountryBlocked(mode string, countries []string, cc string) bool {
+	if cc == "" {
+		return false
+	}
+	inList := false
+	for _, c := range countries {
+		if strings.EqualFold(c, cc) {
+			inList = true
+			break
+		}
+	}
+	if mode == "block" {
+		return inList
+	}
+	return mode == "allow" && len(countries) > 0 && !inList
+}
+
+func shouldBlockGeoIP(blocked, botGeoExempted bool) bool {
+	return blocked && !botGeoExempted
 }
 
 func effBool(siteVal, tmplVal *bool, def bool) bool {

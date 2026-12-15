@@ -64,6 +64,7 @@ var siteExportFields = []exportField{
 	{Key: "bot_block", Label: "Bot-Block", Group: "bots", Site: true, Loc: true},
 	{Key: "bot_verify", Label: "Bot-Verify", Group: "bots", Def: "an", Site: true, Loc: true},
 	{Key: "bot_exempt", Label: "Bot-Exempt", Group: "bots", Def: "an", Site: true, Loc: true},
+	{Key: "bot_geo_exempt", Label: "Bots von GeoIP ausnehmen", Group: "bots", Def: "aus", Site: true, Loc: true},
 	{Key: "custom_bots_mode", Label: "Custom-Bots-Modus", Group: "bots", Def: "own", Site: true, Loc: true},
 	{Key: "custom_bots", Label: "Custom Bots", Group: "bots", Site: true, Loc: true},
 

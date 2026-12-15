@@ -86,6 +86,7 @@ type siteRequest struct {
 	BotBlock           []string           `json:"bot_block"`
 	BotVerify          *bool              `json:"bot_verify"`
 	BotExempt          *bool              `json:"bot_exempt"`
+	BotGeoExempt       *bool              `json:"bot_geo_exempt"`
 	CustomBotsMode     string             `json:"custom_bots_mode"`
 	CustomBots         []db.CustomBot     `json:"custom_bots"`
 	Redirects          *[]db.RedirectRule `json:"redirects"`
@@ -213,6 +214,7 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		BotBlock:                   botBlock,
 		BotVerify:                  req.BotVerify,
 		BotExempt:                  req.BotExempt,
+		BotGeoExempt:               req.BotGeoExempt,
 		CustomBotsMode:             customBotsMode,
 		CustomBots:                 customBots,
 		Redirects:                  redirects,
@@ -396,6 +398,9 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	}
 	if req.BotExempt != nil {
 		site.BotExempt = req.BotExempt
+	}
+	if req.BotGeoExempt != nil {
+		site.BotGeoExempt = req.BotGeoExempt
 	}
 	if req.CustomBotsMode != "" || req.CustomBots != nil {
 		mode, rules, err := normalizeCustomBots(req.CustomBotsMode, req.CustomBots, true)

@@ -674,6 +674,7 @@ const en = {
   'Security': 'Security',
   'rDNS-Verifikation': 'rDNS verification',
   'Allowlistete Bots von Rate Limit und Bad Behavior ausnehmen': 'Exempt allowlisted bots from rate limit and bad behavior',
+  'Allowlistete Bots von GeoIP ausnehmen': 'Exempt allowlisted bots from GeoIP',
   'Google, Bing, Apple und Amazon werden per Forward-Confirmed-rDNS geprüft. DNS-Fehler = fail open; Mismatch = bot_spoof.': 'Google, Bing, Apple and Amazon are checked via forward-confirmed rDNS. DNS failure = fail open; mismatch = bot_spoof.',
   'Allowlist: nur ausgewählte Bots erlauben. Blocklist: ausgewählte Bots blockieren.': 'Allowlist: only allow selected bots. Blocklist: block selected bots.',
   'Letzte Stunde': 'Last hour',

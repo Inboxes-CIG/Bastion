@@ -119,6 +119,7 @@ type SiteTemplate struct {
 	BotBlock                   StringArray       `gorm:"type:jsonb" json:"bot_block"`
 	BotVerify                  *bool             `json:"bot_verify"`
 	BotExempt                  *bool             `json:"bot_exempt"`
+	BotGeoExempt               *bool             `json:"bot_geo_exempt"`
 	CustomBotsMode             string            `gorm:"not null;default:'own'" json:"custom_bots_mode"`
 	CustomBots                 []CustomBot       `gorm:"serializer:json;type:jsonb" json:"custom_bots"`
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
@@ -172,6 +173,7 @@ type Site struct {
 	BotBlock                   StringArray       `gorm:"type:jsonb" json:"bot_block"`
 	BotVerify                  *bool             `json:"bot_verify"`
 	BotExempt                  *bool             `json:"bot_exempt"`
+	BotGeoExempt               *bool             `json:"bot_geo_exempt"`
 	CustomBotsMode             string            `gorm:"not null;default:'inherit'" json:"custom_bots_mode"`
 	CustomBots                 []CustomBot       `gorm:"serializer:json;type:jsonb" json:"custom_bots"`
 	Redirects                  []RedirectRule    `gorm:"serializer:json;type:jsonb" json:"redirects"`
@@ -228,6 +230,7 @@ type SiteLocation struct {
 	BotBlock                   StringArray    `gorm:"type:jsonb" json:"bot_block"`
 	BotVerify                  *bool          `json:"bot_verify"`
 	BotExempt                  *bool          `json:"bot_exempt"`
+	BotGeoExempt               *bool          `json:"bot_geo_exempt"`
 	CustomBotsMode             string         `gorm:"not null;default:'inherit'" json:"custom_bots_mode"`
 	CustomBots                 []CustomBot    `gorm:"serializer:json;type:jsonb" json:"custom_bots"`
 	Redirects                  []RedirectRule `gorm:"serializer:json;type:jsonb" json:"redirects"`
