@@ -27,6 +27,8 @@ type wafSettingsView struct {
 	ParanoiaLevel      int    `json:"paranoia_level"`
 	AnomalyThreshold   int    `json:"anomaly_threshold"`
 	RequestBodyLimitKB int    `json:"request_body_limit_kb"`
+	DisabledRuleIDs    string `json:"disabled_rule_ids"`
+	CustomRules        string `json:"custom_rules"`
 	AuditEnabled       bool   `json:"audit_enabled"`
 	AuditRetentionDays int    `json:"audit_retention_days"`
 	EngineReady        bool   `json:"engine_ready"`
@@ -42,6 +44,8 @@ func (h *WAFHandler) view() wafSettingsView {
 		ParanoiaLevel:      cfg.ParanoiaLevel,
 		AnomalyThreshold:   cfg.AnomalyThreshold,
 		RequestBodyLimitKB: cfg.RequestBodyLimitKB,
+		DisabledRuleIDs:    cfg.DisabledRuleIDs,
+		CustomRules:        cfg.CustomRules,
 		AuditEnabled:       cfg.AuditLogEnabled(),
 		AuditRetentionDays: cfg.AuditRetentionDays,
 		CRSVersion:         corazaengine.CRSVersion,
@@ -55,7 +59,13 @@ func (h *WAFHandler) view() wafSettingsView {
 }
 
 func (h *WAFHandler) GetSettings(c *gin.Context) {
-	OK(c, h.view())
+	v := h.view()
+	if !isSuperadmin(c) {
+		// Non-superadmins only need the effective engine for site inheritance.
+		v.DisabledRuleIDs = ""
+		v.CustomRules = ""
+	}
+	OK(c, v)
 }
 
 type wafSettingsRequest struct {
@@ -63,6 +73,8 @@ type wafSettingsRequest struct {
 	ParanoiaLevel      int    `json:"paranoia_level"`
 	AnomalyThreshold   int    `json:"anomaly_threshold"`
 	RequestBodyLimitKB int    `json:"request_body_limit_kb"`
+	DisabledRuleIDs    string `json:"disabled_rule_ids"`
+	CustomRules        string `json:"custom_rules"`
 	AuditEnabled       bool   `json:"audit_enabled"`
 	AuditRetentionDays int    `json:"audit_retention_days"`
 }
@@ -97,14 +109,28 @@ func (h *WAFHandler) UpdateSettings(c *gin.Context) {
 		BadRequest(c, "audit_retention_days must be between 1 and 365")
 		return
 	}
+	if len(req.DisabledRuleIDs) > 4096 {
+		BadRequest(c, "disabled_rule_ids too long (max 4096 bytes)")
+		return
+	}
+	if len(req.CustomRules) > 64*1024 {
+		BadRequest(c, "custom_rules too long (max 64 KB)")
+		return
+	}
 	auditEnabled := req.AuditEnabled
 	w := settings.WAFConfig{
 		Engine:             engine,
 		ParanoiaLevel:      req.ParanoiaLevel,
 		AnomalyThreshold:   req.AnomalyThreshold,
 		RequestBodyLimitKB: req.RequestBodyLimitKB,
+		DisabledRuleIDs:    req.DisabledRuleIDs,
+		CustomRules:        req.CustomRules,
 		AuditEnabled:       &auditEnabled,
 		AuditRetentionDays: req.AuditRetentionDays,
+	}
+	if err := corazaengine.Validate(corazaengine.ConfigFromSettings(w)); err != nil {
+		BadRequest(c, "Coraza-Konfiguration ungültig: "+err.Error())
+		return
 	}
 	if err := h.Settings.UpdateWAF(w); err != nil {
 		InternalError(c, err.Error())

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
-import { Card, Button, Input, Select, Field, Toggle, Alert, Spinner, Badge } from '../components/UI.jsx'
+import { Card, Button, Input, Select, Field, Toggle, Alert, Spinner, Badge, Textarea } from '../components/UI.jsx'
 import { t } from '../i18n.js'
 
 const RANGES = [
@@ -63,6 +63,8 @@ export default function WAF() {
         paranoia_level: Number(cfg.paranoia_level) || 1,
         anomaly_threshold: Number(cfg.anomaly_threshold) || 5,
         request_body_limit_kb: Number(cfg.request_body_limit_kb) || 128,
+        disabled_rule_ids: cfg.disabled_rule_ids || '',
+        custom_rules: cfg.custom_rules || '',
         audit_enabled: !!cfg.audit_enabled,
         audit_retention_days: Number(cfg.audit_retention_days) || 30,
       }
@@ -149,6 +151,23 @@ export default function WAF() {
             <Field label={t('Audit-Aufbewahrung (Tage)')}>
               <Input type="number" min="1" max="365" value={cfg.audit_retention_days || 30} onChange={e => setCfg({ ...cfg, audit_retention_days: Number(e.target.value) })} />
             </Field>
+          </div>
+          <div className="border-t border-slate-100 pt-4 space-y-4">
+            <div>
+              <div className="text-sm font-semibold text-slate-800">{t('Eigene Coraza-Regeln')}</div>
+              <div className="text-xs text-slate-500">{t('Globale Rule-ID-Ausnahmen und eigene SecRule-Direktiven für Coraza/OWASP CRS.')}</div>
+            </div>
+            <Field label={t('Rule-IDs deaktivieren')} hint={t('Kommagetrennt oder mit Leerzeichen, optional Bereiche wie 942100-942199. Wird als SecRuleRemoveById nach dem CRS angewendet.')}>
+              <Input value={cfg.disabled_rule_ids || ''} onChange={e => setCfg({ ...cfg, disabled_rule_ids: e.target.value })} placeholder="942100, 942200-942299" />
+            </Field>
+            <Field label={t('Eigene Coraza-Direktiven (SecRule/SecAction)')} hint={t('Werden nach dem OWASP CRS geladen. Eigene Regeln brauchen eine eindeutige ID (z. B. 1000101) und für das Audit-Log ein severity. Ungültige Regeln werden beim Speichern abgelehnt.')}>
+              <Textarea value={cfg.custom_rules || ''} onChange={e => setCfg({ ...cfg, custom_rules: e.target.value })} rows={10} spellCheck={false}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 bg-white"
+                placeholder={"# Eigene Regel (ID >= 1000000 empfohlen):\n# SecRule ARGS:foo \"@contains bar\" \"id:1000101,phase:2,deny,status:403,severity:'CRITICAL',msg:'Custom rule'\"\n\n# Site-spezifische Ausnahme per ctl:\n# SecRule REQUEST_HEADERS:Host \"@streq example.com\" \"id:1000102,phase:1,pass,nolog,ctl:ruleRemoveById=942100\""} />
+            </Field>
+            <Alert variant="info">
+              {t('Die Regeln gelten global für alle Sites mit aktiver Coraza-Engine. Für site-spezifische Ausnahmen REQUEST_HEADERS:Host mit ctl:ruleRemoveById verwenden. Rule-IDs für CRS-Treffer stehen im Audit-Log.')}
+            </Alert>
           </div>
           <Alert variant="info">
             {t('Audit-Einträge werden asynchron in der Tabelle waf_logs gespeichert und können Request-Pfade und Treffer-Daten enthalten. Das Audit-Log wird nur für Coraza-Treffer geschrieben; die Regex-WAF schreibt weiterhin nur ins Access-Log.')}

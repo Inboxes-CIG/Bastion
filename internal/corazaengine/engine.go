@@ -30,6 +30,8 @@ type Config struct {
 	ParanoiaLevel      int
 	AnomalyThreshold   int
 	RequestBodyLimitKB int
+	DisabledRuleIDs    string
+	CustomRules        string
 	DataDir            string
 }
 
@@ -38,6 +40,8 @@ func ConfigFromSettings(w settings.WAFConfig) Config {
 		ParanoiaLevel:      w.ParanoiaLevel,
 		AnomalyThreshold:   w.AnomalyThreshold,
 		RequestBodyLimitKB: w.RequestBodyLimitKB,
+		DisabledRuleIDs:    w.DisabledRuleIDs,
+		CustomRules:        w.CustomRules,
 		DataDir:            DefaultDataDir,
 	}
 }
@@ -52,10 +56,55 @@ func (c Config) normalize() Config {
 	if c.RequestBodyLimitKB < 1 || c.RequestBodyLimitKB > 10240 {
 		c.RequestBodyLimitKB = 128
 	}
+	c.DisabledRuleIDs = strings.TrimSpace(c.DisabledRuleIDs)
+	c.CustomRules = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(c.CustomRules, "\r\n", "\n"), "\r", "\n"))
 	if strings.TrimSpace(c.DataDir) == "" {
 		c.DataDir = DefaultDataDir
 	}
 	return c
+}
+
+// Validate builds the blocking Coraza instance with the given configuration
+// so callers can reject invalid custom rules before persisting them.
+func Validate(cfg Config) error {
+	_, err := buildWAF(cfg.normalize(), true)
+	return err
+}
+
+func normalizeDisabledRuleIDs(input string) ([]string, error) {
+	cleaned := strings.NewReplacer(",", " ", ";", " ", "\n", " ", "\t", " ").Replace(input)
+	fields := strings.Fields(cleaned)
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(fields))
+	for _, token := range fields {
+		if token == "" {
+			continue
+		}
+		parts := strings.Split(token, "-")
+		if len(parts) > 2 {
+			return nil, fmt.Errorf("invalid rule id %q", token)
+		}
+		start, err := strconv.Atoi(parts[0])
+		if err != nil || start <= 0 || start > 1000000000 {
+			return nil, fmt.Errorf("invalid rule id %q (expected a positive number or range like 942100-942199)", token)
+		}
+		normalized := strconv.Itoa(start)
+		if len(parts) == 2 {
+			end, err := strconv.Atoi(parts[1])
+			if err != nil || end <= 0 || end > 1000000000 || end < start {
+				return nil, fmt.Errorf("invalid rule id range %q", token)
+			}
+			normalized += "-" + strconv.Itoa(end)
+		}
+		if !seen[normalized] {
+			seen[normalized] = true
+			out = append(out, normalized)
+		}
+	}
+	return out, nil
 }
 
 type Match struct {
@@ -183,6 +232,18 @@ func buildWAF(cfg Config, block bool) (coraza.WAF, error) {
 	if inMemory > 128*1024 {
 		inMemory = 128 * 1024
 	}
+	customRules := cfg.CustomRules
+	if customRules != "" {
+		customRules += "\n"
+	}
+	disabledIDs, err := normalizeDisabledRuleIDs(cfg.DisabledRuleIDs)
+	if err != nil {
+		return nil, fmt.Errorf("disabled rule ids: %w", err)
+	}
+	disabledLine := ""
+	if len(disabledIDs) > 0 {
+		disabledLine = "SecRuleRemoveById " + strings.Join(disabledIDs, " ") + "\n"
+	}
 	directives := fmt.Sprintf(`
 Include @coraza.conf-recommended
 SecRuleEngine %s
@@ -198,7 +259,7 @@ SecAction "id:900000,phase:1,pass,t:none,nolog,setvar:tx.blocking_paranoia_level
 SecAction "id:900001,phase:1,pass,t:none,nolog,setvar:tx.detection_paranoia_level=%d"
 SecAction "id:900110,phase:1,pass,t:none,nolog,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
 Include @owasp_crs/*.conf
-`, mode, limit, inMemory, cfg.DataDir, cfg.ParanoiaLevel, cfg.ParanoiaLevel, cfg.AnomalyThreshold, cfg.AnomalyThreshold)
+%s%s`, mode, limit, inMemory, cfg.DataDir, cfg.ParanoiaLevel, cfg.ParanoiaLevel, cfg.AnomalyThreshold, cfg.AnomalyThreshold, customRules, disabledLine)
 	waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(coreruleset.FS).WithDirectives(directives))
 	if err != nil {
 		return nil, fmt.Errorf("coraza build: %w", err)
@@ -289,9 +350,10 @@ func (e *Engine) Process(r *http.Request, clientIP string, block bool) Result {
 	for _, m := range tx.MatchedRules() {
 		rule := m.Rule()
 		sev := rule.Severity().String()
-		if sev == "unknown" {
+		if sev == "unknown" && hasRuleTag(rule.Tags(), "OWASP_CRS") {
 			// Skip CRS meta/anomaly-scoring rules; the detection rules carry
 			// the useful rule ID, message and severity for the audit log.
+			// Custom rules without an explicit severity stay visible.
 			continue
 		}
 		res.Matches = append(res.Matches, Match{
@@ -304,4 +366,13 @@ func (e *Engine) Process(r *http.Request, clientIP string, block bool) Result {
 		})
 	}
 	return res
+}
+
+func hasRuleTag(tags []string, want string) bool {
+	for _, tag := range tags {
+		if strings.EqualFold(strings.TrimSpace(tag), want) {
+			return true
+		}
+	}
+	return false
 }

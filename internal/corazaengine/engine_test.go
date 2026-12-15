@@ -52,3 +52,142 @@ func TestCorazaSQLiAndBodyRestore(t *testing.T) {
 		t.Fatalf("body not restored: %q", got)
 	}
 }
+
+func TestCorazaCustomRulesAndDisabledIDs(t *testing.T) {
+	cfg := Config{
+		ParanoiaLevel:      1,
+		AnomalyThreshold:   5,
+		RequestBodyLimitKB: 128,
+		CustomRules:        `SecRule ARGS:customtest "@contains evil" "id:1000101,phase:2,deny,status:403,msg:'Custom evil blocked'"`,
+		DataDir:            t.TempDir(),
+	}
+	e, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	block := e.Process(httptest.NewRequest("GET", "http://example.com/?customtest=evil", nil), "203.0.113.1", true)
+	if !block.Interrupted {
+		t.Fatal("custom rule must block in block mode")
+	}
+	found := false
+	for _, m := range block.Matches {
+		if m.RuleID == "1000101" && strings.Contains(m.Message, "Custom evil blocked") {
+			found = true
+		}
+		if m.RuleID == "980170" {
+			t.Fatalf("CRS meta rule must stay filtered from matches: %+v", m)
+		}
+	}
+	if !found {
+		t.Fatalf("custom rule match missing: %+v", block.Matches)
+	}
+
+	audit := e.Process(httptest.NewRequest("GET", "http://example.com/?customtest=evil", nil), "203.0.113.1", false)
+	if audit.Interrupted {
+		t.Fatal("audit instance must not interrupt custom rule")
+	}
+	if len(audit.Matches) == 0 || audit.Matches[len(audit.Matches)-1].RuleID != "1000101" {
+		t.Fatalf("audit custom rule match missing: %+v", audit.Matches)
+	}
+
+	cfg.DisabledRuleIDs = "1000101"
+	e2, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New with disabled id: %v", err)
+	}
+	res := e2.Process(httptest.NewRequest("GET", "http://example.com/?customtest=evil", nil), "203.0.113.1", true)
+	if res.Interrupted {
+		t.Fatalf("disabled custom rule must not block: %+v", res.Matches)
+	}
+}
+
+func TestCorazaDisabledCRSRules(t *testing.T) {
+	cfg := Config{ParanoiaLevel: 1, AnomalyThreshold: 5, RequestBodyLimitKB: 128, DataDir: t.TempDir()}
+	e, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	target := "http://example.com/?id=1%27%20OR%201=1--"
+	audit := e.Process(httptest.NewRequest("GET", target, nil), "203.0.113.1", false)
+	if len(audit.Matches) == 0 {
+		t.Fatal("audit: no CRS matches for SQLi")
+	}
+	ids := make([]string, 0, len(audit.Matches))
+	seen := map[string]bool{}
+	for _, m := range audit.Matches {
+		if m.RuleID == "980170" || m.RuleID == "980044" || m.RuleID == "980099" {
+			t.Fatalf("CRS meta rule must stay filtered from matches: %+v", m)
+		}
+		if !seen[m.RuleID] {
+			seen[m.RuleID] = true
+			ids = append(ids, m.RuleID)
+		}
+	}
+	cfg.DisabledRuleIDs = strings.Join(ids, " ")
+	e2, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New with disabled CRS ids: %v", err)
+	}
+	res := e2.Process(httptest.NewRequest("GET", target, nil), "203.0.113.1", true)
+	if res.Interrupted || len(res.Matches) != 0 {
+		t.Fatalf("CRS matches must disappear when all matched rule IDs are disabled: interrupted=%v matches=%+v", res.Interrupted, res.Matches)
+	}
+}
+
+func TestCorazaValidate(t *testing.T) {
+	dir := t.TempDir()
+	if err := Validate(Config{DataDir: dir, DisabledRuleIDs: "942100, 942200-942299"}); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	if err := Validate(Config{DataDir: dir, CustomRules: `SecRule ARGS:foo "@contains bar" "id:1000101,phase:2,deny,status:403,msg:'ok'"`}); err != nil {
+		t.Fatalf("valid custom rule rejected: %v", err)
+	}
+	if err := Validate(Config{DataDir: dir, CustomRules: "NotADirective foo"}); err == nil {
+		t.Fatal("invalid directive accepted")
+	}
+	for _, bad := range []string{"abc", "942100-", "10-5", "0", "-942100", "1-2-3"} {
+		if err := Validate(Config{DataDir: dir, DisabledRuleIDs: bad}); err == nil {
+			t.Fatalf("invalid rule id %q accepted", bad)
+		}
+	}
+}
+
+func TestCorazaUpdateKeepsLastValidRules(t *testing.T) {
+	dir := t.TempDir()
+	base := Config{ParanoiaLevel: 1, AnomalyThreshold: 5, RequestBodyLimitKB: 128, DataDir: dir}
+	e, err := New(base)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	req := func() bool {
+		return e.Process(httptest.NewRequest("GET", "http://example.com/?customtest=evil", nil), "203.0.113.1", true).Interrupted
+	}
+	if req() {
+		t.Fatal("benign request blocked before custom rule")
+	}
+	withRule := base
+	withRule.CustomRules = `SecRule ARGS:customtest "@contains evil" "id:1000101,phase:2,deny,status:403,msg:'Custom evil blocked'"`
+	if err := e.Update(withRule); err != nil {
+		t.Fatalf("Update custom rule: %v", err)
+	}
+	if !req() {
+		t.Fatal("custom rule not active after Update")
+	}
+	bad := withRule
+	bad.CustomRules = "NotADirective foo"
+	if err := e.Update(bad); err == nil {
+		t.Fatal("invalid update accepted")
+	}
+	if !req() {
+		t.Fatal("failed update must keep last valid rules active")
+	}
+	disabled := withRule
+	disabled.DisabledRuleIDs = "1000101"
+	if err := e.Update(disabled); err != nil {
+		t.Fatalf("Update disabled rule id: %v", err)
+	}
+	if req() {
+		t.Fatal("custom rule still active after disabling its ID")
+	}
+}

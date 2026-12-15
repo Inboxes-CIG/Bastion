@@ -122,6 +122,8 @@ type WAFConfig struct {
 	ParanoiaLevel      int    `json:"paranoia_level"`
 	AnomalyThreshold   int    `json:"anomaly_threshold"`
 	RequestBodyLimitKB int    `json:"request_body_limit_kb"`
+	DisabledRuleIDs    string `json:"disabled_rule_ids,omitempty"`
+	CustomRules        string `json:"custom_rules,omitempty"`
 	AuditEnabled       *bool  `json:"audit_enabled,omitempty"`
 	AuditRetentionDays int    `json:"audit_retention_days"`
 }
@@ -140,6 +142,8 @@ func (w *WAFConfig) normalize() {
 	if w.RequestBodyLimitKB < 1 || w.RequestBodyLimitKB > 10240 {
 		w.RequestBodyLimitKB = 128
 	}
+	w.DisabledRuleIDs = strings.TrimSpace(w.DisabledRuleIDs)
+	w.CustomRules = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(w.CustomRules, "\r\n", "\n"), "\r", "\n"))
 	if w.AuditEnabled == nil {
 		v := true
 		w.AuditEnabled = &v
