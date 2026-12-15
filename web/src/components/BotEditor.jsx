@@ -111,6 +111,9 @@ export default function BotEditor({
   const selectedBlock = block || []
   const customMode = customBotsMode || (allowInherit ? 'inherit' : 'own')
   const customList = customBots || []
+  const inheritedModeLabel = inherited
+    ? (inherited.mode === 'allowlist' ? t('Allowlist') : inherited.mode === 'blocklist' ? t('Blocklist') : t('Aus'))
+    : ''
 
   const emit = (patch) => onChange({
     mode: current, allow: selectedAllow, block: selectedBlock,
@@ -131,7 +134,7 @@ export default function BotEditor({
     <div className="space-y-4">
       <Field label={t('Bot-Modus')} hint={t('Allowlist: nur ausgewählte Bots erlauben. Blocklist: ausgewählte Bots blockieren.')}>
         <Select value={current} onChange={e => setMode(e.target.value)}>
-          {allowInherit && <option value="inherit">{t('Inherit')}</option>}
+          {allowInherit && <option value="inherit">{t('Inherit')}{inheritedModeLabel ? ` (${inheritedModeLabel})` : ''}</option>}
           <option value="off">{t('Aus')}</option>
           <option value="allowlist">{t('Allowlist (nur erlaubte Bots)')}</option>
           <option value="blocklist">{t('Blocklist (ausgewählte Bots blockieren)')}</option>

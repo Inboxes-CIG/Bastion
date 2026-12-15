@@ -6,6 +6,9 @@ export const ALL_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OP
 export default function MethodsEditor({ mode, methods, onChange, allowInherit = true, inherited }) {
   const current = mode || (allowInherit ? 'inherit' : 'all')
   const list = methods || []
+  const inheritedLabel = inherited
+    ? (inherited.mode === 'custom' ? (inherited.methods || []).join(', ') : t('Alle Methoden'))
+    : ''
 
   const setMode = (v) => {
     if (v === 'custom') onChange({ mode: v, methods: list.length ? list : ALL_METHODS })
@@ -22,7 +25,7 @@ export default function MethodsEditor({ mode, methods, onChange, allowInherit = 
     <div className="space-y-3">
       <Field label={t('HTTP-Methoden')} hint={t('Alle Methoden erlauben oder nur eine feste Liste zulassen. HEAD folgt automatisch GET.')}>
         <Select value={current} onChange={e => setMode(e.target.value)}>
-          {allowInherit && <option value="inherit">{t('Inherit')}</option>}
+          {allowInherit && <option value="inherit">{t('Inherit')}{inheritedLabel ? ` (${inheritedLabel})` : ''}</option>}
           <option value="all">{t('Alle Methoden')}</option>
           <option value="custom">{t('Nur ausgewählte Methoden')}</option>
         </Select>

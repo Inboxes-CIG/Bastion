@@ -55,9 +55,6 @@ func (h *WAFHandler) view() wafSettingsView {
 }
 
 func (h *WAFHandler) GetSettings(c *gin.Context) {
-	if !requireSuperadmin(c) {
-		return
-	}
 	OK(c, h.view())
 }
 

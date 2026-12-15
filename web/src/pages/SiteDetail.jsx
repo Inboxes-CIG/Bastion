@@ -67,19 +67,64 @@ const TABS = [
   { id: 'advanced', label: t('Erweitert') },
 ]
 
-function Tri({ label, value, onChange, templateValue, inheritLabel = t('vom Template') }) {
+const SITE_DEFAULTS = {
+  upstream_sni_from_host: false,
+  upstream_insecure_skip_verify: false,
+  geoip_enabled: false,
+  geoip_mode: 'block',
+  http2_enabled: true,
+  http3_enabled: false,
+  force_https: true,
+  hsts_enabled: false,
+  hsts_max_age: 31536000,
+  websocket_enabled: true,
+  compression_enabled: false,
+  max_body_size_mb: 0,
+  rate_limit_rps: 0,
+  rate_limit_burst: 0,
+  cache_enabled: true,
+  cache_ttl: 60,
+  cache_max_object_kb: 256,
+  cache_force: false,
+  cache_allow_cookie: false,
+  auth_enabled: false,
+  waf_mode: 'off',
+  waf_engine: 'regex',
+  bot_mode: 'off',
+  bot_verify: true,
+  bot_exempt: true,
+  custom_bots_mode: 'own',
+}
+
+function wafEngineLabel(v) {
+  return v === 'coraza' ? 'Coraza + OWASP CRS' : 'Regex-WAF'
+}
+
+function wafModeLabel(v) {
+  if (v === 'audit') return t('Nur loggen')
+  if (v === 'block') return t('Blockieren')
+  return t('Aus')
+}
+
+function positiveOr(v, fallback) {
+  return (typeof v === 'number' && v > 0) ? v : fallback
+}
+
+function Tri({ label, value, onChange, inheritLabel = t('vom Template'), effectiveValue }) {
+  const inherited = value === null || value === undefined
+  const hasEff = effectiveValue !== undefined && effectiveValue !== null
   return (
     <div className="flex items-center justify-between py-2">
       <div>
         <div className="text-sm text-slate-700">{label}</div>
-        {value === null && templateValue !== undefined && templateValue !== null && (
-          <div className="text-xs text-slate-400">{inheritLabel}: {String(templateValue)}</div>
+        {inherited && hasEff && (
+          <div className="text-xs text-slate-400">{inheritLabel}: {effectiveValue ? t('an') : t('aus')}</div>
         )}
       </div>
-      <select value={value===null?'inherit':value?'on':'off'}
+      <select value={inherited?'inherit':value?'on':'off'}
         onChange={e=>{const v=e.target.value; onChange(v==='inherit'?null:v==='on')}}
         className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
-        <option value="inherit">{t('Inherit')}</option>
+        <option value="inherit">{t('Inherit')}{hasEff ? ` (${effectiveValue ? t('an') : t('aus')})` : ''}</option>
         <option value="on">{t('On')}</option>
         <option value="off">{t('Off')}</option>
       </select>
@@ -87,8 +132,8 @@ function Tri({ label, value, onChange, templateValue, inheritLabel = t('vom Temp
   )
 }
 
-function InheritNumber({ label, value, onChange, templateValue }) {
-  const inherited = value === null
+function InheritNumber({ label, value, onChange, effectiveValue }) {
+  const inherited = value === null || value === undefined
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
@@ -98,14 +143,15 @@ function InheritNumber({ label, value, onChange, templateValue }) {
         </label>
       </div>
       {inherited
-        ? <div className="text-sm text-slate-400 px-1 py-1.5">{templateValue ?? '—'}</div>
+        ? <div className="text-sm text-slate-400 px-1 py-1.5">{effectiveValue ?? '—'}</div>
         : <Input type="number" value={value} onChange={e=>onChange(e.target.value===''?0:Number(e.target.value))} />}
     </div>
   )
 }
 
-function InheritText({ label, value, onChange, templateValue, placeholder }) {
-  const inherited = value === null
+function InheritText({ label, value, onChange, effectiveValue, placeholder }) {
+  const inherited = value === null || value === undefined
+  const shown = (effectiveValue === null || effectiveValue === undefined || effectiveValue === '') ? '—' : effectiveValue
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
@@ -115,7 +161,7 @@ function InheritText({ label, value, onChange, templateValue, placeholder }) {
         </label>
       </div>
       {inherited
-        ? <div className="text-sm text-slate-400 px-1 py-1.5">{templateValue ?? '—'}</div>
+        ? <div className="text-sm text-slate-400 px-1 py-1.5">{shown}</div>
         : <Input value={value||''} placeholder={placeholder} onChange={e=>onChange(e.target.value)} />}
     </div>
   )
@@ -165,6 +211,8 @@ export default function SiteDetail() {
   const [ruleEditing, setRuleEditing] = useState(null)
   const [ruleErr, setRuleErr] = useState('')
   const [customHeadersText, setCustomHeadersText] = useState('{}')
+  const [cacheCfg, setCacheCfg] = useState(null)
+  const [globalWafEngine, setGlobalWafEngine] = useState('regex')
 
   const applySite = (s) => {
     setForm({
@@ -219,6 +267,11 @@ export default function SiteDetail() {
   }, [id, accessScope])
 
   useEffect(() => {
+    api('/cache').then(d => { if (d.data?.config) setCacheCfg(d.data.config) }).catch(()=>{})
+    api('/waf/settings').then(d => { if (d.data?.engine) setGlobalWafEngine(d.data.engine) }).catch(()=>{})
+  }, [])
+
+  useEffect(() => {
     if (accessScope !== 'site' && !locations.find(l => l.id === accessScope)) {
       setAccessScope('site')
     }
@@ -232,6 +285,49 @@ export default function SiteDetail() {
   }, [form.cert_id, certs])
 
   const tmpl = templates.find(t => t.id === form.template_id) || null
+  const globalCache = {
+    enabled: cacheCfg ? !!cacheCfg.enabled : true,
+    ttl_seconds: positiveOr(cacheCfg?.ttl_seconds, 60),
+    max_object_kb: positiveOr(cacheCfg?.max_object_kb, 256),
+  }
+  const siteDefaults = {
+    ...SITE_DEFAULTS,
+    cache_enabled: globalCache.enabled,
+    cache_ttl: globalCache.ttl_seconds,
+    cache_max_object_kb: globalCache.max_object_kb,
+    waf_engine: globalWafEngine || 'regex',
+  }
+  // Value a site inherits from its template, falling back to the effective default.
+  const siteInherited = (k) => {
+    const tv = tmpl ? tmpl[k] : undefined
+    return (tv !== null && tv !== undefined) ? tv : siteDefaults[k]
+  }
+  // Effective value of the site including overrides (what a location inherits).
+  const siteEffective = (k) => {
+    const sv = form[k]
+    return (sv !== null && sv !== undefined) ? sv : siteInherited(k)
+  }
+  const siteWafEngine = (form.waf_engine && form.waf_engine !== 'inherit') ? form.waf_engine : (globalWafEngine || 'regex')
+  const siteWafMode = siteEffective('waf_mode')
+  const siteGeoIPMode = siteEffective('geoip_mode')
+  const siteGeoIPCountries = siteEffective('geoip_countries') || []
+  const siteCacheTTL = positiveOr(siteEffective('cache_ttl'), globalCache.ttl_seconds)
+  const siteCacheMaxObjectKB = positiveOr(siteEffective('cache_max_object_kb'), globalCache.max_object_kb)
+  const siteHSTSMaxAge = positiveOr(siteEffective('hsts_max_age'), SITE_DEFAULTS.hsts_max_age)
+  const inheritedCacheTTL = positiveOr(siteInherited('cache_ttl'), globalCache.ttl_seconds)
+  const inheritedCacheMaxObjectKB = positiveOr(siteInherited('cache_max_object_kb'), globalCache.max_object_kb)
+  const inheritedHSTSMaxAge = positiveOr(siteInherited('hsts_max_age'), SITE_DEFAULTS.hsts_max_age)
+  const resolveMethods = (mode, methods, tplMode, tplMethods) => {
+    if (mode && mode !== 'inherit') return { mode, methods: methods || [] }
+    if (tplMode && tplMode !== 'inherit') {
+      return tplMode === 'custom' ? { mode: 'custom', methods: tplMethods || [] } : { mode: tplMode, methods: [] }
+    }
+    return { mode: 'all', methods: [] }
+  }
+  const siteMethodsInherited = resolveMethods('inherit', [], tmpl?.methods_mode, tmpl?.allowed_methods)
+  const siteMethods = (form.methods_mode && form.methods_mode !== 'inherit')
+    ? { mode: form.methods_mode, methods: form.allowed_methods || [] }
+    : siteMethodsInherited
   const currentCert = form.cert_id ? certs.find(c => c.id === form.cert_id) : null
   const certHeading = currentCert && currentCert.source !== 'letsencrypt' ? t('TLS-Zertifikat') : "Let's Encrypt"
   const issueDomains = [form.domain, ...(form.extra_domains||'').split(',').map(x=>x.trim())].filter(Boolean)
@@ -574,24 +670,24 @@ export default function SiteDetail() {
               </Field>
 
               <div className="divide-y divide-slate-100">
-                <Tri label="Force HTTPS" value={form.force_https} onChange={v=>setForm({...form,force_https:v})} templateValue={tmpl?.force_https} />
-                <Tri label="HSTS" value={form.hsts_enabled} onChange={v=>setForm({...form,hsts_enabled:v})} templateValue={tmpl?.hsts_enabled} />
-                <div className="pt-3"><InheritNumber label={t('HSTS Max Age (s)')} value={form.hsts_max_age} onChange={v=>setForm({...form,hsts_max_age:v})} templateValue={tmpl?.hsts_max_age} /></div>
+                <Tri label="Force HTTPS" value={form.force_https} onChange={v=>setForm({...form,force_https:v})} effectiveValue={siteInherited('force_https')} />
+                <Tri label="HSTS" value={form.hsts_enabled} onChange={v=>setForm({...form,hsts_enabled:v})} effectiveValue={siteInherited('hsts_enabled')} />
+                <div className="pt-3"><InheritNumber label={t('HSTS Max Age (s)')} value={form.hsts_max_age} onChange={v=>setForm({...form,hsts_max_age:v})} effectiveValue={inheritedHSTSMaxAge} /></div>
               </div>
             </div>
           )}
 
           {tab === 'http' && (
             <div className="space-y-2 divide-y divide-slate-100">
-              <Tri label="HTTP/2" value={form.http2_enabled} onChange={v=>setForm({...form,http2_enabled:v})} templateValue={tmpl?.http2_enabled} />
-              <Tri label="HTTP/3 (QUIC)" value={form.http3_enabled} onChange={v=>setForm({...form,http3_enabled:v})} templateValue={tmpl?.http3_enabled} />
-              <Tri label="WebSocket" value={form.websocket_enabled} onChange={v=>setForm({...form,websocket_enabled:v})} templateValue={tmpl?.websocket_enabled} />
-              <Tri label="Compression" value={form.compression_enabled} onChange={v=>setForm({...form,compression_enabled:v})} templateValue={tmpl?.compression_enabled} />
+              <Tri label="HTTP/2" value={form.http2_enabled} onChange={v=>setForm({...form,http2_enabled:v})} effectiveValue={siteInherited('http2_enabled')} />
+              <Tri label="HTTP/3 (QUIC)" value={form.http3_enabled} onChange={v=>setForm({...form,http3_enabled:v})} effectiveValue={siteInherited('http3_enabled')} />
+              <Tri label="WebSocket" value={form.websocket_enabled} onChange={v=>setForm({...form,websocket_enabled:v})} effectiveValue={siteInherited('websocket_enabled')} />
+              <Tri label="Compression" value={form.compression_enabled} onChange={v=>setForm({...form,compression_enabled:v})} effectiveValue={siteInherited('compression_enabled')} />
               <div className="pt-3">
                 <MethodsEditor
                   mode={form.methods_mode}
                   methods={form.allowed_methods}
-                  inherited={{ mode: tmpl?.methods_mode || 'all', methods: tmpl?.allowed_methods || [] }}
+                  inherited={siteMethodsInherited}
                   onChange={({ mode, methods }) => setForm({ ...form, methods_mode: mode, allowed_methods: methods })}
                 />
               </div>
@@ -629,10 +725,10 @@ export default function SiteDetail() {
 
           {tab === 'geoip' && (
             <div className="space-y-5">
-              <Tri label={t('GeoIP Filter')} value={form.geoip_enabled} onChange={v=>setForm({...form,geoip_enabled:v})} templateValue={tmpl?.geoip_enabled} />
+              <Tri label={t('GeoIP Filter')} value={form.geoip_enabled} onChange={v=>setForm({...form,geoip_enabled:v})} effectiveValue={siteInherited('geoip_enabled')} />
               <Field label={t('Modus')} hint={t('Block: ausgewählte Länder sperren · Allow: nur ausgewählte Länder erlauben')}>
                 <Select value={form.geoip_mode||''} onChange={e=>setForm({...form,geoip_mode:e.target.value||null})}>
-                  <option value="">Inherit {tmpl?.geoip_mode?('('+tmpl.geoip_mode+')'):''}</option>
+                  <option value="">{t('Inherit')} ({siteInherited('geoip_mode')})</option>
                   <option value="block">{t('Block (ausgewählte sperren)')}</option>
                   <option value="allow">{t('Allow (nur ausgewählte erlauben)')}</option>
                 </Select>
@@ -645,7 +741,7 @@ export default function SiteDetail() {
                 </div>
                 {form.geoip_countries===null ? (
                   <div className="text-sm text-slate-400 px-3 py-2 border border-dashed border-slate-200 rounded-lg">
-                    {(tmpl?.geoip_countries||[]).length ? (tmpl.geoip_countries||[]).join(', ') : '— keine (Template)'}
+                    {(siteInherited('geoip_countries')||[]).length ? (siteInherited('geoip_countries')||[]).join(', ') : '— keine'}
                   </div>
                 ) : (
                   <MultiSelect options={countries} value={form.geoip_countries} onChange={v=>setForm({...form,geoip_countries:v})} placeholder={t('Länder auswählen...')} />
@@ -660,13 +756,13 @@ export default function SiteDetail() {
 
           {tab === 'cache' && (
             <div className="space-y-5">
-              <Tri label={t('Cache aktiv')} value={form.cache_enabled} onChange={v=>setForm({...form,cache_enabled:v})} templateValue={tmpl?.cache_enabled} />
+              <Tri label={t('Cache aktiv')} value={form.cache_enabled} onChange={v=>setForm({...form,cache_enabled:v})} effectiveValue={siteInherited('cache_enabled')} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                <InheritNumber label={t('TTL (Sekunden, Fallback)')} value={form.cache_ttl} onChange={v=>setForm({...form,cache_ttl:v})} templateValue={tmpl?.cache_ttl} />
-                <InheritNumber label={t('Max. Objektgröße (KB)')} value={form.cache_max_object_kb} onChange={v=>setForm({...form,cache_max_object_kb:v})} templateValue={tmpl?.cache_max_object_kb} />
+                <InheritNumber label={t('TTL (Sekunden, Fallback)')} value={form.cache_ttl} onChange={v=>setForm({...form,cache_ttl:v})} effectiveValue={inheritedCacheTTL} />
+                <InheritNumber label={t('Max. Objektgröße (KB)')} value={form.cache_max_object_kb} onChange={v=>setForm({...form,cache_max_object_kb:v})} effectiveValue={inheritedCacheMaxObjectKB} />
               </div>
-              <Tri label={t('Upstream-Cache-Regeln ignorieren (Force)')} value={form.cache_force} onChange={v=>setForm({...form,cache_force:v})} templateValue={tmpl?.cache_force} />
-              <Tri label={t('Requests mit Cookie cachen')} value={form.cache_allow_cookie} onChange={v=>setForm({...form,cache_allow_cookie:v})} templateValue={tmpl?.cache_allow_cookie} />
+              <Tri label={t('Upstream-Cache-Regeln ignorieren (Force)')} value={form.cache_force} onChange={v=>setForm({...form,cache_force:v})} effectiveValue={siteInherited('cache_force')} />
+              <Tri label={t('Requests mit Cookie cachen')} value={form.cache_allow_cookie} onChange={v=>setForm({...form,cache_allow_cookie:v})} effectiveValue={siteInherited('cache_allow_cookie')} />
               <Alert variant="warn">{t('Force ignoriert Cache-Control/Expires des Upstreams; Set-Cookie und Vary (außer Accept-Encoding) verhindern weiterhin das Cachen. Requests mit Cookie werden standardmäßig nicht gecacht.')}</Alert>
               <div className="rounded-lg border border-slate-200 p-4">
                 <div className="text-sm text-slate-600 mb-2">{t('Zwischengespeicherte Antworten dieser Site sofort verwerfen:')}</div>
@@ -706,7 +802,7 @@ export default function SiteDetail() {
                 )
               })()}
               {accessScope === 'site' ? (
-                <Tri label={t('Authentifizierung (Basic Auth)')} value={form.auth_enabled} onChange={v=>setForm({...form,auth_enabled:v})} templateValue={tmpl?.auth_enabled} />
+                <Tri label={t('Authentifizierung (Basic Auth)')} value={form.auth_enabled} onChange={v=>setForm({...form,auth_enabled:v})} effectiveValue={siteInherited('auth_enabled')} />
               ) : (
                 <Alert variant="info">Basic Auth sowie „eigene/geerbte Benutzer &amp; IP-Regeln" stellst du im Tab <b>Locations</b> ein. Hier verwaltest du die Einträge der gewählten Location.</Alert>
               )}
@@ -819,15 +915,15 @@ export default function SiteDetail() {
 
           {tab === 'advanced' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              <InheritText label="Upstream URL" value={form.upstream_url} onChange={v=>setForm({...form,upstream_url:v})} templateValue={tmpl?.upstream_url} placeholder="http://backend:8080" />
-              <InheritText label={t('Upstream Host / Name (Host-Header)')} value={form.upstream_host} onChange={v=>setForm({...form,upstream_host:v})} templateValue={tmpl?.upstream_host} placeholder={t('z.B. backend.internal (leer = Original-Host)')} />
-              <Tri label={t('SNI = aufgerufene Domain')} value={form.upstream_sni_from_host} onChange={v=>setForm({...form,upstream_sni_from_host:v})} templateValue={tmpl?.upstream_sni_from_host} />
+              <InheritText label="Upstream URL" value={form.upstream_url} onChange={v=>setForm({...form,upstream_url:v})} effectiveValue={siteInherited('upstream_url')} placeholder="http://backend:8080" />
+              <InheritText label={t('Upstream Host / Name (Host-Header)')} value={form.upstream_host} onChange={v=>setForm({...form,upstream_host:v})} effectiveValue={siteInherited('upstream_host')} placeholder={t('z.B. backend.internal (leer = Original-Host)')} />
+              <Tri label={t('SNI = aufgerufene Domain')} value={form.upstream_sni_from_host} onChange={v=>setForm({...form,upstream_sni_from_host:v})} effectiveValue={siteInherited('upstream_sni_from_host')} />
               <div className="sm:col-span-2 text-xs text-slate-400">{t('Nur für HTTPS-Upstreams. Bei mehreren Domains wird automatisch die jeweils aufgerufene Domain als TLS-SNI verwendet. Leer/Inherit = Host aus der Upstream-URL.')}</div>
-              <Tri label={t('Upstream-TLS-Zertifikat ignorieren')} value={form.upstream_insecure_skip_verify} onChange={v=>setForm({...form,upstream_insecure_skip_verify:v})} templateValue={tmpl?.upstream_insecure_skip_verify} />
+              <Tri label={t('Upstream-TLS-Zertifikat ignorieren')} value={form.upstream_insecure_skip_verify} onChange={v=>setForm({...form,upstream_insecure_skip_verify:v})} effectiveValue={siteInherited('upstream_insecure_skip_verify')} />
               <div className="sm:col-span-2"><Alert variant="warn">{t('Nur für Upstreams mit selbstsigniertem Zertifikat. Deaktiviert die TLS-Zertifikatsprüfung zum Backend.')}</Alert></div>
-              <InheritNumber label={t('Rate Limit RPS')} value={form.rate_limit_rps} onChange={v=>setForm({...form,rate_limit_rps:v})} templateValue={tmpl?.rate_limit_rps} />
-              <InheritNumber label={t('Rate Limit Burst')} value={form.rate_limit_burst} onChange={v=>setForm({...form,rate_limit_burst:v})} templateValue={tmpl?.rate_limit_burst} />
-              <InheritNumber label={t('Max Body Size (MB)')} value={form.max_body_size_mb} onChange={v=>setForm({...form,max_body_size_mb:v})} templateValue={tmpl?.max_body_size_mb} />
+              <InheritNumber label={t('Rate Limit RPS')} value={form.rate_limit_rps} onChange={v=>setForm({...form,rate_limit_rps:v})} effectiveValue={siteInherited('rate_limit_rps')} />
+              <InheritNumber label={t('Rate Limit Burst')} value={form.rate_limit_burst} onChange={v=>setForm({...form,rate_limit_burst:v})} effectiveValue={siteInherited('rate_limit_burst')} />
+              <InheritNumber label={t('Max Body Size (MB)')} value={form.max_body_size_mb} onChange={v=>setForm({...form,max_body_size_mb:v})} effectiveValue={siteInherited('max_body_size_mb')} />
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-sm text-slate-700">{t('Eigene Response-Header (JSON)')}</label>
@@ -854,7 +950,7 @@ export default function SiteDetail() {
               <Field label={t('WAF (XSS/SQLi)')} hint={t('Prüft Query, Header und Request-Body auf häufige XSS-/SQLi-Muster. „Nur loggen“ blockiert nicht.')}>
                 <Select value={form.waf_mode === null ? 'inherit' : form.waf_mode}
                   onChange={e=>setForm({...form,waf_mode:e.target.value === 'inherit' ? null : e.target.value})}>
-                  <option value="inherit">{t('Inherit')}{tmpl?.waf_mode ? ` (${tmpl.waf_mode})` : ''}</option>
+                  <option value="inherit">{t('Inherit')} ({wafModeLabel(siteInherited('waf_mode'))})</option>
                   <option value="off">{t('Aus')}</option>
                   <option value="audit">{t('Nur loggen')}</option>
                   <option value="block">{t('Blockieren')}</option>
@@ -862,7 +958,7 @@ export default function SiteDetail() {
               </Field>
               <Field label={t('WAF-Engine')} hint={t('Inherit = globale Einstellung im Menü WAF.')}>
                 <Select value={form.waf_engine || 'inherit'} onChange={e=>setForm({...form,waf_engine:e.target.value})}>
-                  <option value="inherit">{t('Inherit')} ({t('global')})</option>
+                  <option value="inherit">{t('Inherit')} ({wafEngineLabel(globalWafEngine)})</option>
                   <option value="regex">Regex-WAF</option>
                   <option value="coraza">Coraza + OWASP CRS</option>
                 </Select>
@@ -892,14 +988,14 @@ export default function SiteDetail() {
               <Field label="Status">
                 <div className="pt-2"><Toggle checked={!!locForm.enabled} onChange={v=>setLocForm({...locForm,enabled:v})} label={locForm.enabled?'Aktiv':'Deaktiviert'} /></div>
               </Field>
-              <InheritText label="Upstream URL" value={locForm.upstream_url} onChange={v=>setLocForm({...locForm,upstream_url:v})} templateValue={inherited('upstream_url')} placeholder="http://backend:8080" />
-              <InheritText label={t('Upstream Host / Name')} value={locForm.upstream_host} onChange={v=>setLocForm({...locForm,upstream_host:v})} templateValue={inherited('upstream_host')} placeholder={t('leer = Site-Wert')} />
-              <Tri label={t('SNI = aufgerufene Domain')} value={locForm.upstream_sni_from_host} onChange={v=>setLocForm({...locForm,upstream_sni_from_host:v})} templateValue={inherited('upstream_sni_from_host')} inheritLabel="von der Site" />
-              <Tri label={t('Upstream-TLS-Zertifikat ignorieren')} value={locForm.upstream_insecure_skip_verify} onChange={v=>setLocForm({...locForm,upstream_insecure_skip_verify:v})} templateValue={inherited('upstream_insecure_skip_verify')} inheritLabel="von der Site" />
+              <InheritText label="Upstream URL" value={locForm.upstream_url} onChange={v=>setLocForm({...locForm,upstream_url:v})} effectiveValue={siteEffective('upstream_url')} placeholder="http://backend:8080" />
+              <InheritText label={t('Upstream Host / Name')} value={locForm.upstream_host} onChange={v=>setLocForm({...locForm,upstream_host:v})} effectiveValue={siteEffective('upstream_host')} placeholder={t('leer = Site-Wert')} />
+              <Tri label={t('SNI = aufgerufene Domain')} value={locForm.upstream_sni_from_host} onChange={v=>setLocForm({...locForm,upstream_sni_from_host:v})} effectiveValue={siteEffective('upstream_sni_from_host')} inheritLabel="von der Site" />
+              <Tri label={t('Upstream-TLS-Zertifikat ignorieren')} value={locForm.upstream_insecure_skip_verify} onChange={v=>setLocForm({...locForm,upstream_insecure_skip_verify:v})} effectiveValue={siteEffective('upstream_insecure_skip_verify')} inheritLabel="von der Site" />
               <Field label={t('WAF (XSS/SQLi)')} hint={t('Prüft Query, Header und Request-Body auf häufige XSS-/SQLi-Muster. „Nur loggen“ blockiert nicht.')}>
                 <Select value={locForm.waf_mode === null ? 'inherit' : locForm.waf_mode}
                   onChange={e=>setLocForm({...locForm,waf_mode:e.target.value === 'inherit' ? null : e.target.value})}>
-                  <option value="inherit">{t('Inherit')} ({inherited('waf_mode') ?? 'off'})</option>
+                  <option value="inherit">{t('Inherit')} ({wafModeLabel(siteWafMode)})</option>
                   <option value="off">{t('Aus')}</option>
                   <option value="audit">{t('Nur loggen')}</option>
                   <option value="block">{t('Blockieren')}</option>
@@ -907,7 +1003,7 @@ export default function SiteDetail() {
               </Field>
               <Field label={t('WAF-Engine')} hint={t('Inherit = Engine der Site bzw. global.')}>
                 <Select value={locForm.waf_engine || 'inherit'} onChange={e=>setLocForm({...locForm,waf_engine:e.target.value})}>
-                  <option value="inherit">{t('Inherit')} ({t('Site')})</option>
+                  <option value="inherit">{t('Inherit')} ({wafEngineLabel(siteWafEngine)})</option>
                   <option value="regex">Regex-WAF</option>
                   <option value="coraza">Coraza + OWASP CRS</option>
                 </Select>
@@ -936,7 +1032,7 @@ export default function SiteDetail() {
                 <MethodsEditor
                   mode={locForm.methods_mode}
                   methods={locForm.allowed_methods}
-                  inherited={{ mode: inherited('methods_mode') || 'all', methods: inherited('allowed_methods') || [] }}
+                  inherited={siteMethods}
                   onChange={({ mode, methods }) => setLocForm({ ...locForm, methods_mode: mode, allowed_methods: methods })}
                 />
               </div>
@@ -973,7 +1069,7 @@ export default function SiteDetail() {
 
             <div className="rounded-lg border border-slate-200 p-4 space-y-1">
               <div className="text-sm font-semibold text-slate-800 mb-1">{t('Zugriff & Limit')}</div>
-              <Tri label="Basic Auth" value={locForm.auth_enabled} onChange={v=>setLocForm({...locForm,auth_enabled:v})} templateValue={inherited('auth_enabled')} inheritLabel="von der Site" />
+              <Tri label="Basic Auth" value={locForm.auth_enabled} onChange={v=>setLocForm({...locForm,auth_enabled:v})} effectiveValue={siteEffective('auth_enabled')} inheritLabel="von der Site" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <Field label={t('Auth-Benutzer')} hint={t('Eigene Benutzer oder die der Site verwenden')}>
                   <Select value={locForm.auth_users_mode||'inherit'} onChange={e=>setLocForm({...locForm,auth_users_mode:e.target.value})}>
@@ -989,26 +1085,26 @@ export default function SiteDetail() {
                 </Field>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <InheritNumber label={t('Rate Limit RPS')} value={locForm.rate_limit_rps} onChange={v=>setLocForm({...locForm,rate_limit_rps:v})} templateValue={inherited('rate_limit_rps')} />
-                <InheritNumber label={t('Rate Limit Burst')} value={locForm.rate_limit_burst} onChange={v=>setLocForm({...locForm,rate_limit_burst:v})} templateValue={inherited('rate_limit_burst')} />
+                <InheritNumber label={t('Rate Limit RPS')} value={locForm.rate_limit_rps} onChange={v=>setLocForm({...locForm,rate_limit_rps:v})} effectiveValue={siteEffective('rate_limit_rps')} />
+                <InheritNumber label={t('Rate Limit Burst')} value={locForm.rate_limit_burst} onChange={v=>setLocForm({...locForm,rate_limit_burst:v})} effectiveValue={siteEffective('rate_limit_burst')} />
               </div>
             </div>
 
             <div className="rounded-lg border border-slate-200 p-4 space-y-1">
               <div className="text-sm font-semibold text-slate-800 mb-1">Cache</div>
-              <Tri label={t('Cache aktiv')} value={locForm.cache_enabled} onChange={v=>setLocForm({...locForm,cache_enabled:v})} templateValue={inherited('cache_enabled')} inheritLabel="von der Site" />
+              <Tri label={t('Cache aktiv')} value={locForm.cache_enabled} onChange={v=>setLocForm({...locForm,cache_enabled:v})} effectiveValue={siteEffective('cache_enabled')} inheritLabel="von der Site" />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <InheritNumber label={t('TTL (Sekunden, Fallback)')} value={locForm.cache_ttl} onChange={v=>setLocForm({...locForm,cache_ttl:v})} templateValue={inherited('cache_ttl')} />
-                <InheritNumber label={t('Max. Objektgröße (KB)')} value={locForm.cache_max_object_kb} onChange={v=>setLocForm({...locForm,cache_max_object_kb:v})} templateValue={inherited('cache_max_object_kb')} />
+                <InheritNumber label={t('TTL (Sekunden, Fallback)')} value={locForm.cache_ttl} onChange={v=>setLocForm({...locForm,cache_ttl:v})} effectiveValue={siteCacheTTL} />
+                <InheritNumber label={t('Max. Objektgröße (KB)')} value={locForm.cache_max_object_kb} onChange={v=>setLocForm({...locForm,cache_max_object_kb:v})} effectiveValue={siteCacheMaxObjectKB} />
               </div>
             </div>
 
             <div className="rounded-lg border border-slate-200 p-4 space-y-3">
               <div className="text-sm font-semibold text-slate-800">{t('GeoIP & HTTP/3')}</div>
-              <Tri label={t('GeoIP Filter')} value={locForm.geoip_enabled} onChange={v=>setLocForm({...locForm,geoip_enabled:v})} templateValue={inherited('geoip_enabled')} inheritLabel="von der Site" />
+              <Tri label={t('GeoIP Filter')} value={locForm.geoip_enabled} onChange={v=>setLocForm({...locForm,geoip_enabled:v})} effectiveValue={siteEffective('geoip_enabled')} inheritLabel="von der Site" />
               <Field label={t('Modus')}>
                 <Select value={locForm.geoip_mode||''} onChange={e=>setLocForm({...locForm,geoip_mode:e.target.value||null})}>
-                  <option value="">{t('Inherit')}</option>
+                  <option value="">{t('Inherit')} ({siteGeoIPMode})</option>
                   <option value="block">{t('Block (ausgewählte Länder sperren)')}</option>
                   <option value="allow">{t('Allow (nur ausgewählte Länder erlauben)')}</option>
                 </Select>
@@ -1021,13 +1117,13 @@ export default function SiteDetail() {
                 </div>
                 {locForm.geoip_countries===null ? (
                   <div className="text-sm text-slate-400 px-3 py-2 border border-dashed border-slate-200 rounded-lg">
-                    {(inherited('geoip_countries')||[]).length ? (inherited('geoip_countries')||[]).join(', ') : '— keine (Site)'}
+                    {siteGeoIPCountries.length ? siteGeoIPCountries.join(', ') : '— keine'}
                   </div>
                 ) : (
                   <MultiSelect options={countries} value={locForm.geoip_countries} onChange={v=>setLocForm({...locForm,geoip_countries:v})} placeholder={t('Länder auswählen...')} />
                 )}
               </div>
-              <Tri label="HTTP/3 (QUIC)" value={locForm.http3_enabled} onChange={v=>setLocForm({...locForm,http3_enabled:v})} templateValue={inherited('http3_enabled')} inheritLabel="von der Site" />
+              <Tri label="HTTP/3 (QUIC)" value={locForm.http3_enabled} onChange={v=>setLocForm({...locForm,http3_enabled:v})} effectiveValue={siteEffective('http3_enabled')} inheritLabel="von der Site" />
             </div>
           </form>
         )}

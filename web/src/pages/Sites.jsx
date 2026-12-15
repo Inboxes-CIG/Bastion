@@ -54,6 +54,16 @@ export default function Sites() {
     (s.extra_domains||[]).some(d => d.toLowerCase().includes(q.toLowerCase()))
   )
 
+  const effectiveField = (s, key, def) => {
+    const own = s[key]
+    if (own !== null && own !== undefined) return own
+    const tpl = s.template_id ? templates.find(t => t.id === s.template_id) : null
+    const tv = tpl ? tpl[key] : undefined
+    if (tv !== null && tv !== undefined) return tv
+    return def
+  }
+  const boolText = (s, key, def) => effectiveField(s, key, def) ? t('an') : t('aus')
+
   if (err) return <Alert variant="error">{err}</Alert>
   if (!sites) return <Spinner />
 
@@ -86,11 +96,11 @@ export default function Sites() {
                   <DomainList domain={s.domain} aliases={s.extra_domains||[]} />
                 </td>
                 <td className="px-4 py-3 text-slate-600">{s.template_id ? (templates.find(t=>t.id===s.template_id)?.name || '?') : <span className="text-slate-400">—</span>}</td>
-                <td className="px-4 py-3 text-slate-600 text-xs">{s.upstream_url || <span className="text-slate-400">{t('inherited')}</span>}</td>
+                <td className="px-4 py-3 text-slate-600 text-xs">{effectiveField(s, 'upstream_url', '') || <span className="text-slate-400">—</span>}</td>
                 <td className="px-4 py-3">{statusBadge(s)}</td>
-                <td className="px-4 py-3 text-xs text-slate-500">{s.http2_enabled===null?t('inherit'):s.http2_enabled?t('an'):t('aus')}</td>
-                <td className="px-4 py-3 text-xs text-slate-500">{s.http3_enabled===null?t('inherit'):s.http3_enabled?t('an'):t('aus')}</td>
-                <td className="px-4 py-3 text-xs text-slate-500">{s.geoip_enabled===null?t('inherit'):s.geoip_enabled?t('an'):t('aus')}</td>
+                <td className="px-4 py-3 text-xs text-slate-500">{boolText(s, 'http2_enabled', true)}</td>
+                <td className="px-4 py-3 text-xs text-slate-500">{boolText(s, 'http3_enabled', false)}</td>
+                <td className="px-4 py-3 text-xs text-slate-500">{boolText(s, 'geoip_enabled', false)}</td>
                 <td className="px-4 py-3 text-right">
                   <button onClick={(e)=>clearSite(e, s.id)} title={t('Cache dieser Site leeren')} className="p-1.5 text-slate-400 hover:text-amber-600"><Icon name="refresh" className="w-4 h-4" stroke /></button>
                   <button onClick={(e)=>{e.stopPropagation(); nav('/sites/'+s.id)}} className="p-1.5 text-slate-400 hover:text-indigo-600"><Icon name="edit" className="w-4 h-4" stroke /></button>

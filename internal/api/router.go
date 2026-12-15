@@ -215,7 +215,7 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.PUT("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Update)
 
 			// WAF engine settings and Coraza audit log
-			protected.GET("/waf/settings", auth.RequireRole("superadmin"), wafH.GetSettings)
+			protected.GET("/waf/settings", wafH.GetSettings)
 			protected.PUT("/waf/settings", auth.RequireRole("superadmin"), wafH.UpdateSettings)
 			protected.GET("/waf/audit", auth.RequireRole("superadmin"), wafH.ListAudit)
 			protected.DELETE("/waf/audit", auth.RequireRole("superadmin"), wafH.ClearAudit)
