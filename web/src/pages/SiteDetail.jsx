@@ -27,7 +27,7 @@ function emptyForm() {
     websocket_enabled: null, compression_enabled: null,
     rate_limit_rps: null, rate_limit_burst: null, max_body_size_mb: null,
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
-    cache_force: null, cache_allow_cookie: null, auth_enabled: null, waf_mode: null,
+    cache_force: null, cache_allow_cookie: null, auth_enabled: null, waf_mode: null, waf_engine: 'inherit',
     methods_mode: 'inherit', allowed_methods: [], redirects: [],
     bot_mode: 'inherit', bot_allow: [], bot_block: [], bot_verify: null, bot_exempt: null,
     custom_bots_mode: 'inherit', custom_bots: [],
@@ -40,7 +40,7 @@ function emptyLocation() {
   return {
     id: null, path_prefix: '/', enabled: true,
     upstream_url: null, upstream_host: null, upstream_sni_from_host: null, upstream_insecure_skip_verify: null,
-    auth_enabled: null, waf_mode: null, custom_filters: null, auth_users_mode: 'inherit', ip_rules_mode: 'inherit',
+    auth_enabled: null, waf_mode: null, waf_engine: 'inherit', custom_filters: null, auth_users_mode: 'inherit', ip_rules_mode: 'inherit',
     cache_enabled: null, cache_ttl: null, cache_max_object_kb: null,
     rate_limit_rps: null, rate_limit_burst: null,
     geoip_enabled: null, geoip_mode: null, geoip_countries: null,
@@ -176,7 +176,7 @@ export default function SiteDetail() {
       compression_enabled: s.compression_enabled, rate_limit_rps: s.rate_limit_rps, rate_limit_burst: s.rate_limit_burst,
       max_body_size_mb: s.max_body_size_mb,
       cache_enabled: s.cache_enabled, cache_ttl: s.cache_ttl, cache_max_object_kb: s.cache_max_object_kb,
-      cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled, waf_mode: s.waf_mode,
+      cache_force: s.cache_force, cache_allow_cookie: s.cache_allow_cookie, auth_enabled: s.auth_enabled, waf_mode: s.waf_mode, waf_engine: s.waf_engine || 'inherit',
       methods_mode: s.methods_mode || 'inherit', allowed_methods: s.allowed_methods || [], redirects: s.redirects || [],
       bot_mode: s.bot_mode || 'inherit', bot_allow: s.bot_allow || [], bot_block: s.bot_block || [], bot_verify: s.bot_verify ?? null, bot_exempt: s.bot_exempt ?? null,
       custom_bots_mode: s.custom_bots_mode || 'inherit', custom_bots: s.custom_bots || [],
@@ -287,6 +287,7 @@ export default function SiteDetail() {
         upstream_insecure_skip_verify: locForm.upstream_insecure_skip_verify,
         auth_enabled: locForm.auth_enabled,
         waf_mode: locForm.waf_mode,
+        waf_engine: locForm.waf_engine || 'inherit',
         custom_filters: locForm.custom_filters,
         auth_users_mode: locForm.auth_users_mode || 'inherit',
         ip_rules_mode: locForm.ip_rules_mode || 'inherit',
@@ -859,6 +860,13 @@ export default function SiteDetail() {
                   <option value="block">{t('Blockieren')}</option>
                 </Select>
               </Field>
+              <Field label={t('WAF-Engine')} hint={t('Inherit = globale Einstellung im Menü WAF.')}>
+                <Select value={form.waf_engine || 'inherit'} onChange={e=>setForm({...form,waf_engine:e.target.value})}>
+                  <option value="inherit">{t('Inherit')} ({t('global')})</option>
+                  <option value="regex">Regex-WAF</option>
+                  <option value="coraza">Coraza + OWASP CRS</option>
+                </Select>
+              </Field>
             </div>
           )}
         </div>
@@ -895,6 +903,13 @@ export default function SiteDetail() {
                   <option value="off">{t('Aus')}</option>
                   <option value="audit">{t('Nur loggen')}</option>
                   <option value="block">{t('Blockieren')}</option>
+                </Select>
+              </Field>
+              <Field label={t('WAF-Engine')} hint={t('Inherit = Engine der Site bzw. global.')}>
+                <Select value={locForm.waf_engine || 'inherit'} onChange={e=>setLocForm({...locForm,waf_engine:e.target.value})}>
+                  <option value="inherit">{t('Inherit')} ({t('Site')})</option>
+                  <option value="regex">Regex-WAF</option>
+                  <option value="coraza">Coraza + OWASP CRS</option>
                 </Select>
               </Field>
               <div className="sm:col-span-2 rounded-lg border border-slate-200 p-4 space-y-3">

@@ -13,6 +13,7 @@ import Tenants from './pages/Tenants.jsx'
 import CrowdSec from './pages/CrowdSec.jsx'
 import Audit from './pages/Audit.jsx'
 import IPLists from './pages/IPLists.jsx'
+import WAF from './pages/WAF.jsx'
 import Settings from './pages/Settings.jsx'
 
 export default function App() {
@@ -32,6 +33,7 @@ export default function App() {
           <Route path="tenants" element={<Tenants />} />
           <Route path="crowdsec" element={<CrowdSec />} />
           <Route path="iplist" element={<IPLists />} />
+          <Route path="waf" element={<WAF />} />
           <Route path="audit" element={<Audit />} />
           <Route path="settings" element={<Settings />} />
         </Route>

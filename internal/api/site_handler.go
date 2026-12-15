@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -31,6 +32,17 @@ func (h *SiteHandler) List(c *gin.Context) {
 		return
 	}
 	OK(c, sites)
+}
+
+func normalizeWAFEngine(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "regex":
+		return "regex"
+	case "coraza":
+		return "coraza"
+	default:
+		return "inherit"
+	}
 }
 
 type siteRequest struct {
@@ -66,6 +78,7 @@ type siteRequest struct {
 	CacheAllowCookie   *bool              `json:"cache_allow_cookie"`
 	AuthEnabled        *bool              `json:"auth_enabled"`
 	WAFMode            *string            `json:"waf_mode"`
+	WAFEngine          string             `json:"waf_engine"`
 	MethodsMode        string             `json:"methods_mode"`
 	AllowedMethods     []string           `json:"allowed_methods"`
 	BotMode            string             `json:"bot_mode"`
@@ -192,6 +205,7 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		CacheAllowCookie:           req.CacheAllowCookie,
 		AuthEnabled:                req.AuthEnabled,
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
+		WAFEngine:                  normalizeWAFEngine(req.WAFEngine),
 		MethodsMode:                methodsMode,
 		AllowedMethods:             db.StringArray(allowedMethods),
 		BotMode:                    botMode,
@@ -357,6 +371,7 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	site.CacheAllowCookie = req.CacheAllowCookie
 	site.AuthEnabled = req.AuthEnabled
 	site.WAFMode = normalizeWAFMode(req.WAFMode)
+	site.WAFEngine = normalizeWAFEngine(req.WAFEngine)
 	if req.MethodsMode != "" || req.AllowedMethods != nil {
 		mode, list, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, true)
 		if err != nil {

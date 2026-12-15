@@ -111,6 +111,7 @@ type SiteTemplate struct {
 	CacheAllowCookie           *bool             `json:"cache_allow_cookie"`
 	AuthEnabled                *bool             `json:"auth_enabled"`
 	WAFMode                    *string           `json:"waf_mode"`
+	WAFEngine                  string            `gorm:"not null;default:'inherit'" json:"waf_engine"`
 	MethodsMode                string            `gorm:"not null;default:'all'" json:"methods_mode"`
 	AllowedMethods             StringArray       `gorm:"type:jsonb" json:"allowed_methods"`
 	BotMode                    string            `gorm:"not null;default:'off'" json:"bot_mode"`
@@ -163,6 +164,7 @@ type Site struct {
 	CacheAllowCookie           *bool             `json:"cache_allow_cookie"`
 	AuthEnabled                *bool             `json:"auth_enabled"`
 	WAFMode                    *string           `json:"waf_mode"`
+	WAFEngine                  string            `gorm:"not null;default:'inherit'" json:"waf_engine"`
 	MethodsMode                string            `gorm:"not null;default:'inherit'" json:"methods_mode"`
 	AllowedMethods             StringArray       `gorm:"type:jsonb" json:"allowed_methods"`
 	BotMode                    string            `gorm:"not null;default:'inherit'" json:"bot_mode"`
@@ -218,6 +220,7 @@ type SiteLocation struct {
 	CacheMaxObjectKB           *int           `json:"cache_max_object_kb"`
 	AuthEnabled                *bool          `json:"auth_enabled"`
 	WAFMode                    *string        `json:"waf_mode"`
+	WAFEngine                  string         `gorm:"not null;default:'inherit'" json:"waf_engine"`
 	MethodsMode                string         `gorm:"not null;default:'inherit'" json:"methods_mode"`
 	AllowedMethods             StringArray    `gorm:"type:jsonb" json:"allowed_methods"`
 	BotMode                    string         `gorm:"not null;default:'inherit'" json:"bot_mode"`
@@ -469,6 +472,30 @@ type WorkerLock struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// WAFLog stores one Coraza/CRS rule match for the dedicated audit log.
+type WAFLog struct {
+	ID            uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Time          time.Time  `gorm:"index" json:"time"`
+	SiteID        *uuid.UUID `gorm:"type:uuid;index" json:"site_id"`
+	Domain        string     `gorm:"index" json:"domain"`
+	ClientIP      string     `gorm:"index" json:"client_ip"`
+	Country       string     `json:"country"`
+	Method        string     `json:"method"`
+	Path          string     `gorm:"type:text" json:"path"`
+	UserAgent     string     `gorm:"type:text" json:"user_agent"`
+	TransactionID string     `json:"transaction_id"`
+	RuleID        string     `gorm:"index" json:"rule_id"`
+	Message       string     `gorm:"type:text" json:"message"`
+	Data          string     `gorm:"type:text" json:"data"`
+	Severity      string     `json:"severity"`
+	Tags          string     `json:"tags"`
+	Phase         string     `json:"phase"`
+	Action        string     `gorm:"index" json:"action"` // audit | block
+	Status        int        `json:"status"`
+	Worker        string     `json:"worker"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
 func AutoMigrate(d *gorm.DB) error {
 	// Early 1.3.1 test builds created "csrpem" (GORM's default for CSRPEM).
 	// Rename it before AutoMigrate so databases upgraded from such a build keep
@@ -479,5 +506,5 @@ func AutoMigrate(d *gorm.DB) error {
 			return err
 		}
 	}
-	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{}, &ACMEObject{}, &ACMELock{})
+	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{}, &ACMEObject{}, &ACMELock{}, &WAFLog{})
 }

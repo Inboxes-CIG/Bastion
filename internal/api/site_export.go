@@ -55,6 +55,7 @@ var siteExportFields = []exportField{
 	{Key: "geoip_countries", Label: "GeoIP-Länder", Group: "geoip", Site: true, Loc: true},
 
 	{Key: "waf_mode", Label: "WAF-Modus", Group: "waf", Def: "off", Site: true, Loc: true},
+	{Key: "waf_engine", Label: "WAF-Engine", Group: "waf", Def: "global", Site: true, Loc: true, Global: true},
 	{Key: "methods_mode", Label: "HTTP-Methoden-Modus", Group: "methods", Def: "all", Site: true, Loc: true},
 	{Key: "allowed_methods", Label: "Erlaubte Methoden", Group: "methods", Site: true, Loc: true},
 

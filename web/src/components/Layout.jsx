@@ -14,6 +14,7 @@ const NAV = [
   { to: '/templates', label: 'Templates', icon: 'templates' },
   { to: '/certificates', label: 'Certificates', icon: 'certs' },
   { to: '/crowdsec', label: 'CrowdSec', icon: 'shield', superOnly: true },
+  { to: '/waf', label: 'WAF', icon: 'shield', superOnly: true },
   { to: '/iplist', label: 'IP-Listen', icon: 'templates', superOnly: true },
   { to: '/audit', label: 'Audit', icon: 'templates' },
   { to: '/users', label: 'Users', icon: 'users' },
@@ -29,6 +30,7 @@ function titleFor(path) {
   if (path.startsWith('/templates')) return 'Templates'
   if (path.startsWith('/certificates')) return 'Certificates'
   if (path.startsWith('/crowdsec')) return 'CrowdSec'
+  if (path.startsWith('/waf')) return 'WAF'
   if (path.startsWith('/iplist')) return 'IP-Listen'
   if (path.startsWith('/audit')) return 'Audit'
   if (path.startsWith('/users')) return 'Users'
@@ -100,7 +102,7 @@ export default function Layout() {
   // Superadmin-only sections: redirect if a tenant user deep-links them.
   useEffect(() => {
     if (!user || user.role === 'superadmin') return
-    if (['/crowdsec', '/iplist', '/tenants'].some(p => loc.pathname.startsWith(p))) nav('/', { replace: true })
+    if (['/crowdsec', '/waf', '/iplist', '/tenants'].some(p => loc.pathname.startsWith(p))) nav('/', { replace: true })
   }, [user, loc.pathname, nav])
 
   const isSuper = user?.role === 'superadmin'

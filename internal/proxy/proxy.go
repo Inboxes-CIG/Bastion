@@ -24,6 +24,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/cache"
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/clientip"
+	"github.com/inboxes-cig/bastion/internal/corazaengine"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/customfilter"
 	"github.com/inboxes-cig/bastion/internal/db"
@@ -33,9 +34,11 @@ import (
 	"github.com/inboxes-cig/bastion/internal/iplist"
 	"github.com/inboxes-cig/bastion/internal/netguard"
 	"github.com/inboxes-cig/bastion/internal/ratelimit"
+	"github.com/inboxes-cig/bastion/internal/settings"
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
 	"github.com/inboxes-cig/bastion/internal/traffic"
 	"github.com/inboxes-cig/bastion/internal/waf"
+	"github.com/inboxes-cig/bastion/internal/wafaudit"
 	"github.com/inboxes-cig/bastion/internal/web"
 	"github.com/quic-go/quic-go/http3"
 	"gorm.io/gorm"
@@ -66,6 +69,9 @@ type Server struct {
 	AllowPrivateUpstream bool
 	AllowedUpstreamHosts []string
 	WAFScanBodyKB        int
+	Settings             *settings.Store
+	Coraza               *corazaengine.Engine
+	WAFLog               *wafaudit.Store
 
 	tenantMu     sync.Mutex
 	tenantAllows map[uuid.UUID]tenantAllowEntry
@@ -371,6 +377,78 @@ func silentBlock(w http.ResponseWriter) {
 	panic(http.ErrAbortHandler)
 }
 
+func (s *Server) wafConfig() settings.WAFConfig {
+	if s.Settings == nil {
+		return settings.WAFConfig{Engine: "regex"}
+	}
+	cfg := s.Settings.Get().Security.WAF
+	if cfg.Engine == "" {
+		cfg.Engine = "regex"
+	}
+	return cfg
+}
+
+func effectiveWAFEngine(loc *db.SiteLocation, site *db.Site, global string) string {
+	if loc != nil && loc.WAFEngine != "" && !strings.EqualFold(loc.WAFEngine, "inherit") {
+		return strings.ToLower(loc.WAFEngine)
+	}
+	if site != nil && site.WAFEngine != "" && !strings.EqualFold(site.WAFEngine, "inherit") {
+		return strings.ToLower(site.WAFEngine)
+	}
+	if global == "" {
+		return "regex"
+	}
+	return strings.ToLower(global)
+}
+
+// processCoraza runs the request through the embedded Coraza/CRS engine,
+// stores matched rules in the dedicated audit log and blocks the request with
+// a silent 444 when the site is in block mode and the engine interrupted it.
+func (s *Server) processCoraza(w http.ResponseWriter, r *http.Request, site *db.Site, entry *accesslog.Entry, wafMode string, cfg settings.WAFConfig) bool {
+	block := wafMode == "block"
+	res := s.Coraza.Process(r, entry.ClientIP, block)
+	action := "audit"
+	if block && res.Interrupted {
+		action = "block"
+	}
+	if cfg.AuditLogEnabled() && s.WAFLog != nil && len(res.Matches) > 0 {
+		siteID := site.ID
+		for _, m := range res.Matches {
+			s.WAFLog.Record(wafaudit.Entry{
+				Time:          time.Now(),
+				SiteID:        &siteID,
+				Domain:        entry.Domain,
+				ClientIP:      entry.ClientIP,
+				Country:       entry.Country,
+				Method:        r.Method,
+				Path:          entry.Path,
+				UserAgent:     r.UserAgent(),
+				TransactionID: res.TransactionID,
+				RuleID:        m.RuleID,
+				Message:       m.Message,
+				Data:          m.Data,
+				Severity:      m.Severity,
+				Tags:          m.Tags,
+				Phase:         m.Phase,
+				Action:        action,
+				Status:        res.Status,
+			})
+		}
+	}
+	if block && res.Interrupted {
+		entry.Blocked = true
+		entry.BlockReason = "waf_coraza"
+		ruleID := ""
+		if len(res.Matches) > 0 {
+			ruleID = res.Matches[0].RuleID
+		}
+		log.Printf("coraza: block rule=%s host=%s ip=%s path=%s", ruleID, entry.Host, entry.ClientIP, entry.Path)
+		silentBlock(w)
+		return true
+	}
+	return false
+}
+
 // denyAdmin answers blocked admin requests. API clients still get a JSON 403
 // so tooling can report the reason; GUI/document requests are dropped
 // silently (444) without an error page that reveals the admin interface or
@@ -652,17 +730,25 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	// Opt-in baseline WAF for common XSS/SQLi payloads. Audit mode only
 	// records the match; block mode closes the request silently.
 	if wafMode != "off" {
-		scanKB := s.WAFScanBodyKB
-		if scanKB <= 0 {
-			scanKB = 64
-		}
-		if m := waf.InspectRequest(r, scanKB*1024); m.Rule != "" {
-			entry.BlockReason = "waf_" + m.Category
-			log.Printf("waf: match rule=%s category=%s mode=%s host=%s ip=%s path=%s", m.Rule, m.Category, wafMode, entry.Host, entry.ClientIP, entry.Path)
-			if wafMode == "block" {
-				entry.Blocked = true
-				silentBlock(sw)
+		wafCfg := s.wafConfig()
+		engineName := effectiveWAFEngine(loc, site, wafCfg.Engine)
+		if engineName == "coraza" && s.Coraza != nil && s.Coraza.Ready() {
+			if s.processCoraza(sw, r, site, &entry, wafMode, wafCfg) {
 				return
+			}
+		} else {
+			scanKB := s.WAFScanBodyKB
+			if scanKB <= 0 {
+				scanKB = 64
+			}
+			if m := waf.InspectRequest(r, scanKB*1024); m.Rule != "" {
+				entry.BlockReason = "waf_" + m.Category
+				log.Printf("waf: match rule=%s category=%s mode=%s host=%s ip=%s path=%s", m.Rule, m.Category, wafMode, entry.Host, entry.ClientIP, entry.Path)
+				if wafMode == "block" {
+					entry.Blocked = true
+					silentBlock(sw)
+					return
+				}
 			}
 		}
 	}

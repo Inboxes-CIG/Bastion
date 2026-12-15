@@ -41,6 +41,7 @@ type locationRequest struct {
 	CacheMaxObjectKB           *int               `json:"cache_max_object_kb"`
 	AuthEnabled                *bool              `json:"auth_enabled"`
 	WAFMode                    *string            `json:"waf_mode"`
+	WAFEngine                  string             `json:"waf_engine"`
 	MethodsMode                string             `json:"methods_mode"`
 	AllowedMethods             []string           `json:"allowed_methods"`
 	BotMode                    string             `json:"bot_mode"`
@@ -212,6 +213,7 @@ func (h *LocationHandler) Create(c *gin.Context) {
 		CacheMaxObjectKB:           req.CacheMaxObjectKB,
 		AuthEnabled:                req.AuthEnabled,
 		WAFMode:                    normalizeWAFMode(req.WAFMode),
+		WAFEngine:                  normalizeWAFEngine(req.WAFEngine),
 		MethodsMode:                methodsMode,
 		AllowedMethods:             db.StringArray(allowedMethods),
 		BotMode:                    botMode,
@@ -324,6 +326,7 @@ func (h *LocationHandler) Update(c *gin.Context) {
 	loc.CacheMaxObjectKB = req.CacheMaxObjectKB
 	loc.AuthEnabled = req.AuthEnabled
 	loc.WAFMode = normalizeWAFMode(req.WAFMode)
+	loc.WAFEngine = normalizeWAFEngine(req.WAFEngine)
 	if req.MethodsMode != "" || req.AllowedMethods != nil {
 		mode, list, err := traffic.NormalizeMethods(req.MethodsMode, req.AllowedMethods, true)
 		if err != nil {

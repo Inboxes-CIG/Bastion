@@ -21,6 +21,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/certnotify"
 	"github.com/inboxes-cig/bastion/internal/clientip"
 	"github.com/inboxes-cig/bastion/internal/config"
+	"github.com/inboxes-cig/bastion/internal/corazaengine"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/db"
 	"github.com/inboxes-cig/bastion/internal/extblocklist"
@@ -32,6 +33,7 @@ import (
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
 	"github.com/inboxes-cig/bastion/internal/system"
 	"github.com/inboxes-cig/bastion/internal/version"
+	"github.com/inboxes-cig/bastion/internal/wafaudit"
 	"github.com/inboxes-cig/bastion/internal/worker"
 	"os"
 	"os/signal"
@@ -207,6 +209,17 @@ func main() {
 	}); err != nil {
 		log.Printf("settings: bad behavior defaults: %v", err)
 	}
+
+	wafCfg := settingsStore.Get().Security.WAF
+	wafAudit := wafaudit.New(database, registry.Name, wafCfg.AuditRetentionDays)
+	defer wafAudit.Close()
+	corazaEngine, corazaErr := corazaengine.New(corazaengine.ConfigFromSettings(wafCfg))
+	if corazaErr != nil {
+		log.Printf("coraza: init: %v", corazaErr)
+		corazaEngine = nil
+	} else {
+		log.Printf("coraza: ready (CRS %s, Coraza %s)", corazaengine.CRSVersion, corazaengine.CorazaVersion)
+	}
 	notifier := certnotify.New(database, cm, settingsStore)
 	notifier.Leader = leader("cert-notify", 15*time.Minute)
 	go notifier.Run(6*time.Hour, time.Minute)
@@ -228,6 +241,9 @@ func main() {
 	}
 	ps.HTTP3Enabled = h3
 	ps.WAFScanBodyKB = cfg.Security.WAF.ScanBodyKB
+	ps.Settings = settingsStore
+	ps.Coraza = corazaEngine
+	ps.WAFLog = wafAudit
 	ps.External = extBL
 	ps.Access = access
 	ps.Lockout = lockout
@@ -338,6 +354,13 @@ func main() {
 				Threshold:     b.Threshold,
 				WindowSeconds: b.WindowSeconds,
 			})
+			wafCfg := settingsStore.Get().Security.WAF
+			wafAudit.SetRetentionDays(wafCfg.AuditRetentionDays)
+			if corazaEngine != nil {
+				if err := corazaEngine.Update(corazaengine.ConfigFromSettings(wafCfg)); err != nil {
+					log.Printf("coraza: reload: %v", err)
+				}
+			}
 		}
 	}()
 	go func() {
@@ -410,6 +433,8 @@ func main() {
 		GeoIP:                g,
 		APIKeys:              apiKeys,
 		Settings:             settingsStore,
+		Coraza:               corazaEngine,
+		WAFLog:               wafAudit,
 		Notifier:             notifier,
 		AutoBan:              ps.AutoBan,
 		Trusted:              trustedProxies,
@@ -423,6 +448,7 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 		<-sig
+		wafAudit.Close()
 		accessLog.Close()
 		os.Exit(0)
 	}()

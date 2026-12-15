@@ -113,6 +113,45 @@ func (b *BadBehavior) normalize() {
 
 type Security struct {
 	BadBehavior BadBehavior `json:"bad_behavior"`
+	WAF         WAFConfig   `json:"waf"`
+}
+
+// WAFConfig selects the active WAF engine and Coraza/CRS options.
+type WAFConfig struct {
+	Engine             string `json:"engine"` // regex | coraza
+	ParanoiaLevel      int    `json:"paranoia_level"`
+	AnomalyThreshold   int    `json:"anomaly_threshold"`
+	RequestBodyLimitKB int    `json:"request_body_limit_kb"`
+	AuditEnabled       *bool  `json:"audit_enabled,omitempty"`
+	AuditRetentionDays int    `json:"audit_retention_days"`
+}
+
+func (w *WAFConfig) normalize() {
+	w.Engine = strings.ToLower(strings.TrimSpace(w.Engine))
+	if w.Engine != "coraza" && w.Engine != "regex" {
+		w.Engine = "regex"
+	}
+	if w.ParanoiaLevel < 1 || w.ParanoiaLevel > 4 {
+		w.ParanoiaLevel = 1
+	}
+	if w.AnomalyThreshold < 1 || w.AnomalyThreshold > 100 {
+		w.AnomalyThreshold = 5
+	}
+	if w.RequestBodyLimitKB < 1 || w.RequestBodyLimitKB > 10240 {
+		w.RequestBodyLimitKB = 128
+	}
+	if w.AuditEnabled == nil {
+		v := true
+		w.AuditEnabled = &v
+	}
+	if w.AuditRetentionDays < 1 || w.AuditRetentionDays > 365 {
+		w.AuditRetentionDays = 30
+	}
+}
+
+// AuditLogEnabled reports whether Coraza audit entries should be stored.
+func (w WAFConfig) AuditLogEnabled() bool {
+	return w.AuditEnabled == nil || *w.AuditEnabled
 }
 
 // Backup controls the daily backup job that the installer schedules on the
@@ -226,6 +265,7 @@ func (s *Store) reload() {
 	}
 	s.cfg.Notifications.normalize()
 	s.cfg.Security.BadBehavior.normalize()
+	s.cfg.Security.WAF.normalize()
 	s.cfg.Backup.normalize()
 }
 
@@ -261,6 +301,7 @@ func (s *Store) migrateLegacy() {
 	}
 	legacy.Notifications.normalize()
 	legacy.Security.BadBehavior.normalize()
+	legacy.Security.WAF.normalize()
 	s.cfg.Notifications = legacy.Notifications
 	s.cfg.Security = legacy.Security
 	bb := legacy.Security.BadBehavior
@@ -316,6 +357,10 @@ func (s *Store) Get() Config {
 	c := s.cfg
 	c.Notifications.FallbackRecipients = copyStrings(s.cfg.Notifications.FallbackRecipients)
 	c.Security.BadBehavior.Statuses = append([]int(nil), s.cfg.Security.BadBehavior.Statuses...)
+	if s.cfg.Security.WAF.AuditEnabled != nil {
+		v := *s.cfg.Security.WAF.AuditEnabled
+		c.Security.WAF.AuditEnabled = &v
+	}
 	return c
 }
 
@@ -347,6 +392,7 @@ func (s *Store) Refresh() {
 	}
 	s.cfg.Notifications.normalize()
 	s.cfg.Security.BadBehavior.normalize()
+	s.cfg.Security.WAF.normalize()
 	s.cfg.Backup.normalize()
 }
 
@@ -379,6 +425,16 @@ func (s *Store) UpdateBadBehavior(b BadBehavior) error {
 	s.mu.Lock()
 	s.cfg.Security.BadBehavior = b
 	s.hasBadBehavior = true
+	s.mu.Unlock()
+	return s.persistKey(keySecurity)
+}
+
+// UpdateWAF stores the global WAF/Coraza settings while preserving the
+// unrelated security settings (Bad Behavior).
+func (s *Store) UpdateWAF(w WAFConfig) error {
+	w.normalize()
+	s.mu.Lock()
+	s.cfg.Security.WAF = w
 	s.mu.Unlock()
 	return s.persistKey(keySecurity)
 }

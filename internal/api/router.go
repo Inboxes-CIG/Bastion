@@ -19,12 +19,14 @@ import (
 	"github.com/inboxes-cig/bastion/internal/cert"
 	"github.com/inboxes-cig/bastion/internal/certnotify"
 	"github.com/inboxes-cig/bastion/internal/clientip"
+	"github.com/inboxes-cig/bastion/internal/corazaengine"
 	"github.com/inboxes-cig/bastion/internal/crowdsec"
 	"github.com/inboxes-cig/bastion/internal/extblocklist"
 	"github.com/inboxes-cig/bastion/internal/geoip"
 	"github.com/inboxes-cig/bastion/internal/iplist"
 	"github.com/inboxes-cig/bastion/internal/settings"
 	"github.com/inboxes-cig/bastion/internal/siteaccess"
+	"github.com/inboxes-cig/bastion/internal/wafaudit"
 	"github.com/inboxes-cig/bastion/internal/web"
 	"gorm.io/gorm"
 )
@@ -48,6 +50,8 @@ type Deps struct {
 	GeoIP                *geoip.Lookup
 	APIKeys              *apikeys.Service
 	Settings             *settings.Store
+	Coraza               *corazaengine.Engine
+	WAFLog               *wafaudit.Store
 	Notifier             *certnotify.Service
 	AutoBan              *autoban.Detector
 	Trusted              *clientip.Trusted
@@ -122,6 +126,7 @@ func NewRouter(d Deps) *gin.Engine {
 	gaH := &GoodActorHandler{DB: d.DB, CS: d.CrowdSec}
 	notifH := &NotificationHandler{DB: d.DB, Settings: d.Settings, Notifier: d.Notifier}
 	badH := &BadBehaviorHandler{Settings: d.Settings, AutoBan: d.AutoBan}
+	wafH := &WAFHandler{DB: d.DB, Settings: d.Settings, Engine: d.Coraza, Audit: d.WAFLog}
 	botH := &BotHandler{}
 	versionH := &VersionHandler{CachePath: "/var/lib/bastion/version_cache.json"}
 	accessH := &SiteAccessHandler{DB: d.DB, Access: d.Access}
@@ -208,6 +213,12 @@ func NewRouter(d Deps) *gin.Engine {
 
 			protected.GET("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Get)
 			protected.PUT("/settings/bad-behavior", auth.RequireRole("superadmin"), badH.Update)
+
+			// WAF engine settings and Coraza audit log
+			protected.GET("/waf/settings", auth.RequireRole("superadmin"), wafH.GetSettings)
+			protected.PUT("/waf/settings", auth.RequireRole("superadmin"), wafH.UpdateSettings)
+			protected.GET("/waf/audit", auth.RequireRole("superadmin"), wafH.ListAudit)
+			protected.DELETE("/waf/audit", auth.RequireRole("superadmin"), wafH.ClearAudit)
 
 			// Backup schedule and archives
 			protected.GET("/settings/backup", auth.RequireRole("superadmin"), backupH.Get)
