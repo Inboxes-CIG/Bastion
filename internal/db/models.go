@@ -243,25 +243,43 @@ type SiteLocation struct {
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
+// ACMEProvider stores a custom ACME directory/account profile. EABHMACEnc is
+// AES-GCM encrypted with the instance secret and never returned by the API.
+type ACMEProvider struct {
+	ID           uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Name         string    `gorm:"not null" json:"name"`
+	DirectoryURL string    `gorm:"not null" json:"directory_url"`
+	EABEnabled   bool      `gorm:"not null;default:false" json:"eab_enabled"`
+	EABKeyID     string    `json:"eab_key_id"`
+	EABHMACEnc   string    `gorm:"type:text" json:"-"`
+	Email        string    `json:"email"`
+	Enabled      bool      `gorm:"not null;default:true" json:"enabled"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
 type Certificate struct {
-	ID        uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	TenantID  uuid.UUID  `gorm:"type:uuid;index;not null" json:"tenant_id"`
-	Domain    string     `gorm:"not null" json:"domain"`
-	CertPEM   string     `gorm:"type:text" json:"-"`
-	KeyPEM    string     `gorm:"type:text" json:"-"`
-	CertPath  string     `gorm:"type:text" json:"-"`
-	KeyPath   string     `gorm:"type:text" json:"-"`
-	CSRPath   string     `gorm:"type:text" json:"-"`
-	CSRPEM    string     `gorm:"column:csr_pem;type:text" json:"-"`
-	HasCSR    bool       `gorm:"-" json:"has_csr"`
-	Issuer    string     `json:"issuer"`
-	NotBefore *time.Time `json:"not_before"`
-	NotAfter  *time.Time `json:"not_after"`
-	AutoRenew bool       `gorm:"default:false" json:"auto_renew"`
-	Source    string     `gorm:"default:manual" json:"source"`
-	Email     string     `json:"email"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	ID             uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	TenantID       uuid.UUID  `gorm:"type:uuid;index;not null" json:"tenant_id"`
+	SiteID         *uuid.UUID `gorm:"type:uuid;index" json:"site_id,omitempty"`
+	ACMEProviderID *uuid.UUID `gorm:"type:uuid;index" json:"acme_provider_id,omitempty"`
+	ACMEGroupKey   string     `gorm:"type:text" json:"acme_group_key,omitempty"`
+	Domain         string     `gorm:"not null" json:"domain"`
+	CertPEM        string     `gorm:"type:text" json:"-"`
+	KeyPEM         string     `gorm:"type:text" json:"-"`
+	CertPath       string     `gorm:"type:text" json:"-"`
+	KeyPath        string     `gorm:"type:text" json:"-"`
+	CSRPath        string     `gorm:"type:text" json:"-"`
+	CSRPEM         string     `gorm:"column:csr_pem;type:text" json:"-"`
+	HasCSR         bool       `gorm:"-" json:"has_csr"`
+	Issuer         string     `json:"issuer"`
+	NotBefore      *time.Time `json:"not_before"`
+	NotAfter       *time.Time `json:"not_after"`
+	AutoRenew      bool       `gorm:"default:false" json:"auto_renew"`
+	Source         string     `gorm:"default:manual" json:"source"`
+	Email          string     `json:"email"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // CertificateNotice records an expiry notification so each certificate is
@@ -509,5 +527,5 @@ func AutoMigrate(d *gorm.DB) error {
 			return err
 		}
 	}
-	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{}, &ACMEObject{}, &ACMELock{}, &WAFLog{})
+	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &ACMEProvider{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{}, &ACMEObject{}, &ACMELock{}, &WAFLog{})
 }

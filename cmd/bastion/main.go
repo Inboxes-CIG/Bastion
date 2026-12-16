@@ -97,6 +97,10 @@ func main() {
 	}
 
 	cm := cert.NewManager(database, cfg.Certs.StorageDir)
+	cm.SecretKey = cfg.Auth.SessionSecret
+	if cm.SecretKey == "" {
+		cm.SecretKey = cfg.Auth.JWTSecret
+	}
 	if err := cm.MigrateManual(); err != nil {
 		log.Printf("cert migration: %v", err)
 	}
@@ -369,25 +373,28 @@ func main() {
 		}
 	}()
 
-	// Let's Encrypt renewal runs on every worker. A per-certificate worker
-	// lock ensures only one instance renews a given certificate, while the
-	// shared ACME storage lets any instance answer the HTTP-01 challenge.
+	// ACME renewal runs on every worker. A per-certificate worker lock ensures
+	// only one instance renews a given certificate, while the shared ACME
+	// storage lets any instance answer the HTTP-01 challenge.
 	go func() {
 		runRenewal := func() {
 			var certs []db.Certificate
 			cutoff := time.Now().Add(30 * 24 * time.Hour)
-			if err := database.Where("source = ? AND not_after IS NOT NULL AND not_after < ?", "letsencrypt", cutoff).Find(&certs).Error; err != nil {
+			if err := database.Where("not_after IS NOT NULL AND not_after < ? AND (source = ? OR (source = ? AND auto_renew = ?))", cutoff, cert.SourceLetsEncrypt, cert.SourceACME, true).Find(&certs).Error; err != nil {
 				return
 			}
 			for _, c := range certs {
 				id := c.ID
-				registry.WithLock("le-renew:"+id.String(), 30*time.Minute, func() {
+				registry.WithLock("acme-renew:"+id.String(), 30*time.Minute, func() {
 					var fresh db.Certificate
 					if err := database.First(&fresh, "id = ?", id).Error; err != nil {
 						return
 					}
 					// Another worker may have renewed it while we waited.
 					if fresh.NotAfter == nil || fresh.NotAfter.After(cutoff) {
+						return
+					}
+					if !cert.IsACMESource(fresh.Source) || (fresh.Source == cert.SourceACME && !fresh.AutoRenew) {
 						return
 					}
 					tenant := ""
@@ -398,10 +405,31 @@ func main() {
 					if len(domains) == 0 {
 						domains = []string{fresh.Domain}
 					}
-					if err := cm.IssueLetsEncrypt(domains, fresh.Email, tenant, ""); err != nil {
+					providerID := cert.BuiltinACMEProviderID
+					if fresh.Source == cert.SourceACME {
+						if fresh.ACMEProviderID == nil {
+							log.Printf("renew %s: missing ACME provider", fresh.Domain)
+							return
+						}
+						providerID = fresh.ACMEProviderID.String()
+					}
+					siteID := ""
+					if fresh.SiteID != nil {
+						siteID = fresh.SiteID.String()
+					}
+					_, err := cm.IssueACME(cert.IssueRequest{
+						ProviderID: providerID,
+						Domains:    domains,
+						Email:      fresh.Email,
+						TenantID:   tenant,
+						SiteID:     siteID,
+						GroupKey:   fresh.ACMEGroupKey,
+						ExistingID: &fresh.ID,
+					})
+					if err != nil {
 						log.Printf("renew %s: %v", fresh.Domain, err)
 					} else {
-						log.Printf("renewed Let's Encrypt cert for %s", fresh.Domain)
+						log.Printf("renewed ACME certificate for %s", fresh.Domain)
 					}
 				})
 			}

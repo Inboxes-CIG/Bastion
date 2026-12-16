@@ -185,6 +185,10 @@ export default function SiteDetail() {
   const [templates, setTemplates] = useState([])
   const [tenants, setTenants] = useState([])
   const [certs, setCerts] = useState([])
+  const [acmeProviders, setAcmeProviders] = useState([])
+  const [certMode, setCertMode] = useState('combined')
+  const [acmeProvider, setAcmeProvider] = useState('letsencrypt')
+  const [groupProviders, setGroupProviders] = useState({})
   const [bots, setBots] = useState([])
   const [countries, setCountries] = useState([])
   const [loading, setLoading] = useState(!isNew)
@@ -258,6 +262,7 @@ export default function SiteDetail() {
     api('/tenants').then(d=>setTenants(d.data||[])).catch(()=>{})
     api('/geoip/countries').then(d=>setCountries(d.data||[])).catch(()=>{})
     api('/bots').then(d=>setBots(d.data||[])).catch(()=>{})
+    api('/acme/providers').then(d=>setAcmeProviders(d.data||[])).catch(()=>{})
     loadCerts()
     loadSite()
     loadLocations()
@@ -330,9 +335,48 @@ export default function SiteDetail() {
     ? { mode: form.methods_mode, methods: form.allowed_methods || [] }
     : siteMethodsInherited
   const currentCert = form.cert_id ? certs.find(c => c.id === form.cert_id) : null
+  const isACMECert = (c) => c && (c.source === 'letsencrypt' || c.source === 'acme')
+  const certProviderLabel = (c) => {
+    if (!c) return '—'
+    if (c.source === 'letsencrypt') return "Let's Encrypt"
+    if (c.source === 'acme') return acmeProviders.find(p => p.id === c.acme_provider_id)?.name || t('Unbekannt')
+    return c.issuer || '—'
+  }
   const certHeading = currentCert && currentCert.source !== 'letsencrypt' ? t('TLS-Zertifikat') : "Let's Encrypt"
   const issueDomains = [form.domain, ...(form.extra_domains||'').split(',').map(x=>x.trim())].filter(Boolean)
   const hasLocal = issueDomains.some(isLocalDomain)
+  const activeACMEProviders = acmeProviders.filter(p => p.enabled !== false)
+  const siteDomainGroups = (() => {
+    const hosts = [...new Set(issueDomains.map(d => d.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean))]
+    const set = new Set(hosts)
+    const seen = new Set()
+    const groups = []
+    for (const host of hosts) {
+      if (seen.has(host)) continue
+      if (host.startsWith('www.')) {
+        const base = host.slice(4)
+        if (base && set.has(base)) {
+          seen.add(base); seen.add(host)
+          groups.push({ key: base, domains: [base, host] })
+          continue
+        }
+      } else if (set.has('www.' + host)) {
+        seen.add(host); seen.add('www.' + host)
+        groups.push({ key: host, domains: [host, 'www.' + host] })
+        continue
+      }
+      seen.add(host)
+      groups.push({ key: host, domains: [host] })
+    }
+    return groups
+  })()
+  const certForGroup = (key) => certs.find(c => c.site_id === id && c.acme_group_key === key && isACMECert(c))
+  const groupProviderValue = (key) => {
+    if (groupProviders[key]) return groupProviders[key]
+    const existing = certForGroup(key)
+    if (existing) return existing.source === 'letsencrypt' ? 'letsencrypt' : (existing.acme_provider_id || 'letsencrypt')
+    return 'letsencrypt'
+  }
 
   const clearSiteCache = async () => {
     setCacheMsg(''); setCacheBusy(true)
@@ -466,8 +510,28 @@ export default function SiteDetail() {
   const issueLE = async () => {
     setLeMsg(''); setLeBusy(true)
     try {
-      const r = await api('/certificates/issue', { method:'POST', body: JSON.stringify({ site_id: id, email: leEmail }) })
-      setLeMsg('Zertifikat ausgestellt für: ' + (r.data.domains || []).join(', ') + ((r.data.excluded && r.data.excluded.length) ? ' (ausgeschlossen: ' + r.data.excluded.join(', ') + ')' : ''))
+      const body = {
+        site_id: id,
+        email: leEmail,
+        acme_provider_id: acmeProvider || 'letsencrypt',
+        mode: certMode,
+      }
+      if (certMode === 'per_domain') body.group_providers = groupProviders
+      const r = await api('/certificates/issue', { method:'POST', body: JSON.stringify(body) })
+      if (certMode === 'per_domain' && r.data?.results) {
+        const results = r.data.results || []
+        const ok = results.filter(x => x.ok).length
+        const errs = results.filter(x => !x.ok).map(x => `${x.domains.join(', ')}: ${x.error}`)
+        if (r.data.status === 'issued') {
+          setLeMsg(t('Einzelzertifikate ausgestellt: {count} Gruppen.', { count: ok }))
+        } else if (r.data.status === 'partial') {
+          setLeMsg('Fehler: ' + t('Teilweise ausgestellt: {ok} von {total} Gruppen.', { ok, total: results.length }) + (errs.length ? ' – ' + errs.join('; ') : ''))
+        } else {
+          setLeMsg('Fehler: ' + (errs.join('; ') || t('Ausstellung fehlgeschlagen.')))
+        }
+      } else {
+        setLeMsg('Zertifikat ausgestellt für: ' + (r.data.domains || []).join(', ') + ((r.data.excluded && r.data.excluded.length) ? ' (ausgeschlossen: ' + r.data.excluded.join(', ') + ')' : ''))
+      }
       const d = await api('/sites/'+id); applySite(d.data)
       loadCerts()
     } catch(e) { setLeMsg('Fehler: ' + e.message) } finally { setLeBusy(false) }
@@ -627,10 +691,10 @@ export default function SiteDetail() {
                 </div>
                 {currentCert && (
                   <div className="text-sm text-slate-600 mb-3">
-                    {currentCert.domain} · {t('gültig bis')} {currentCert.not_after ? new Date(currentCert.not_after).toLocaleDateString() : '—'} · {currentCert.issuer}
+                    {currentCert.domain} · {certProviderLabel(currentCert)} · {t('gültig bis')} {currentCert.not_after ? new Date(currentCert.not_after).toLocaleDateString() : '—'} · {currentCert.issuer}
                   </div>
                 )}
-                <div className="text-sm text-slate-600 mb-1">{t('Domains im Zertifikat (SAN):')}</div>
+                <div className="text-sm text-slate-600 mb-1">{t('Site-Domains und Alias-Domains:')}</div>
                 <div className="flex flex-wrap gap-1 mb-3">
                   {issueDomains.length === 0 && <span className="text-sm text-slate-400">—</span>}
                   {issueDomains.map(d => (
@@ -638,20 +702,69 @@ export default function SiteDetail() {
                   ))}
                 </div>
                 {hasLocal && (
-                  <div className="mb-3"><Alert variant="warn">Eine der Domains ist lokal/Test (z.B. .local). Let's Encrypt kann solche Domains nicht validieren. Entferne sie, sonst schlägt die Ausstellung fehl.</Alert></div>
+                  <div className="mb-3"><Alert variant="warn">{t('Lokale/Test-Domains (z.B. .local) werden von ACME-Anbietern nicht validiert und bei der Ausstellung ausgeschlossen.')}</Alert></div>
                 )}
                 {isNew ? (
                   <Alert variant="info">{t('Site zuerst speichern, dann Zertifikat ausstellen.')}</Alert>
                 ) : (
-                  <div className="flex items-end gap-2">
-                    <div className="flex-1">
-                      <label className="text-sm text-slate-600 mb-1 block">{t('E-Mail für ACME (optional)')}</label>
-                      <Input value={leEmail} onChange={e=>setLeEmail(e.target.value)} placeholder={t('leer lassen ist erlaubt')} />
+                  <>
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div className="flex-1 min-w-[220px]">
+                        <label className="text-sm text-slate-600 mb-1 block">{t('E-Mail für ACME (optional)')}</label>
+                        <Input value={leEmail} onChange={e=>setLeEmail(e.target.value)} placeholder={t('leer lassen ist erlaubt')} />
+                      </div>
+                      <Field label={t('Zertifikatstyp')}>
+                        <Select value={certMode} onChange={e=>setCertMode(e.target.value)}>
+                          <option value="combined">{t('Gemeinsam (alle Domains)')}</option>
+                          <option value="per_domain">{t('Einzelzertifikate pro Domain')}</option>
+                        </Select>
+                      </Field>
+                      {certMode === 'combined' && (
+                        <Field label={t('ACME-Anbieter')}>
+                          <Select value={acmeProvider} onChange={e=>setAcmeProvider(e.target.value)}>
+                            <option value="letsencrypt">Let's Encrypt</option>
+                            {activeACMEProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </Select>
+                        </Field>
+                      )}
+                      {certMode === 'combined' && (
+                        <Button variant="success" onClick={issueLE} disabled={leBusy || issueDomains.length === 0}>
+                          <Icon name="certs" className="w-4 h-4" /> {leBusy ? t('Stelle aus...') : (currentCert ? t('Neu ausstellen') : t('Ausstellen'))}
+                        </Button>
+                      )}
                     </div>
-                    <Button variant="success" onClick={issueLE} disabled={leBusy}>
-                      <Icon name="certs" className="w-4 h-4" /> {leBusy ? t('Stelle aus...') : (currentCert ? t('Neu ausstellen') : t('Ausstellen'))}
-                    </Button>
-                  </div>
+                    {certMode === 'per_domain' && (
+                      <div className="mt-4 space-y-3">
+                        <div className="text-xs text-slate-500">{t('Pro Domain-Gruppe wird ein eigenes Zertifikat ausgestellt. Domain und www werden nur gemeinsam gruppiert, wenn www als Alias eingetragen ist; es werden keine Namen automatisch ergänzt. Wildcards benötigen DNS-01 und werden noch nicht unterstützt.')}</div>
+                        {siteDomainGroups.length === 0 ? (
+                          <div className="text-sm text-slate-400">{t('Keine Domains konfiguriert.')}</div>
+                        ) : siteDomainGroups.map(g => {
+                          const gc = certForGroup(g.key)
+                          return (
+                            <div key={g.key} className="rounded-lg border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                              <div className="flex-1 min-w-0">
+                                <div className="flex flex-wrap gap-1">
+                                  {g.domains.map(d => <Badge key={d} variant={isLocalDomain(d)?'amber':'indigo'}>{d}</Badge>)}
+                                </div>
+                                <div className="text-xs text-slate-500 mt-1">
+                                  {gc ? `${certProviderLabel(gc)} · ${gc.issuer || '—'} · ${t('gültig bis')} ${gc.not_after ? new Date(gc.not_after).toLocaleDateString() : '—'}` : t('Noch kein Einzelzertifikat')}
+                                </div>
+                              </div>
+                              <div className="sm:w-56">
+                                <Select value={groupProviderValue(g.key)} onChange={e=>setGroupProviders({ ...groupProviders, [g.key]: e.target.value })}>
+                                  <option value="letsencrypt">Let's Encrypt</option>
+                                  {activeACMEProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                </Select>
+                              </div>
+                            </div>
+                          )
+                        })}
+                        <Button variant="success" onClick={issueLE} disabled={leBusy || siteDomainGroups.length === 0}>
+                          <Icon name="certs" className="w-4 h-4" /> {leBusy ? t('Stelle aus...') : t('Einzelzertifikate ausstellen')}
+                        </Button>
+                      </div>
+                    )}
+                  </>
                 )}
                 {leMsg && <div className={`text-sm mt-2 ${leMsg.startsWith('Fehler')?'text-red-600':'text-emerald-600'}`}>{leMsg}</div>}
                 {!isNew && (

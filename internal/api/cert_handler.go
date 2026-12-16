@@ -29,7 +29,7 @@ type certRequest struct {
 
 func (h *CertHandler) List(c *gin.Context) {
 	var certs []db.Certificate
-	q := tenantScoped(c, h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, email, csr_pem, csr_path, created_at"), "tenant_id")
+	q := tenantScoped(c, h.DB.Select("id, tenant_id, site_id, acme_provider_id, acme_group_key, domain, issuer, not_before, not_after, auto_renew, source, email, csr_pem, csr_path, created_at"), "tenant_id")
 	if err := q.Find(&certs).Error; err != nil {
 		InternalError(c, err.Error())
 		return
@@ -80,13 +80,13 @@ func (h *CertHandler) Update(c *gin.Context) {
 		BadRequest(c, "invalid id")
 		return
 	}
-	var cert db.Certificate
-	if err := h.DB.First(&cert, "id = ?", id).Error; err != nil {
-		NotFound(c, "cert not found")
+	var crt db.Certificate
+	if err := h.DB.First(&crt, "id = ?", id).Error; err != nil {
+		NotFound(c, "crt not found")
 		return
 	}
-	if !canAccessTenant(c, &cert.TenantID) {
-		NotFound(c, "cert not found")
+	if !canAccessTenant(c, &crt.TenantID) {
+		NotFound(c, "crt not found")
 		return
 	}
 	cl := auth.ClaimsFromContext(c)
@@ -99,19 +99,23 @@ func (h *CertHandler) Update(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
-	if req.CSRPEM != nil && cert.Source != "manual" {
+	if req.CSRPEM != nil && crt.Source != "manual" {
 		BadRequest(c, "only manual certificates can store a CSR")
 		return
 	}
 
-	oldDomain := cert.Domain
+	oldDomain := crt.Domain
 	if req.Domain != nil {
 		d := strings.TrimSpace(*req.Domain)
 		if d == "" {
 			BadRequest(c, "domain required")
 			return
 		}
-		cert.Domain = d
+		if cert.IsACMESource(crt.Source) && !strings.EqualFold(d, crt.Domain) {
+			BadRequest(c, "domain of ACME certificates cannot be changed; re-issue instead")
+			return
+		}
+		crt.Domain = d
 	}
 	if req.TenantID != nil {
 		tid, err := uuid.Parse(*req.TenantID)
@@ -128,10 +132,16 @@ func (h *CertHandler) Update(c *gin.Context) {
 			BadRequest(c, "tenant not found")
 			return
 		}
-		cert.TenantID = tid
+		crt.TenantID = tid
 	}
 	if req.AutoRenew != nil {
-		cert.AutoRenew = *req.AutoRenew
+		if crt.Source == cert.SourceLetsEncrypt {
+			// Let's Encrypt certificates are always renewed; free certificates
+			// do not create costs and the existing behavior is kept.
+			crt.AutoRenew = true
+		} else {
+			crt.AutoRenew = *req.AutoRenew
+		}
 	}
 	replace := false
 	if req.CertPEM != nil || req.KeyPEM != nil {
@@ -143,7 +153,7 @@ func (h *CertHandler) Update(c *gin.Context) {
 			BadRequest(c, "cert_pem and key_pem must not be empty")
 			return
 		}
-		if cert.Source != "manual" {
+		if crt.Source != "manual" {
 			BadRequest(c, "only manual certificates can be replaced")
 			return
 		}
@@ -154,51 +164,94 @@ func (h *CertHandler) Update(c *gin.Context) {
 		if req.CSRPEM != nil {
 			csr = *req.CSRPEM
 		}
-		if err := h.Certs.ReplaceManualWithCSR(&cert, *req.CertPEM, *req.KeyPEM, csr, req.CSRPEM != nil); err != nil {
+		if err := h.Certs.ReplaceManualWithCSR(&crt, *req.CertPEM, *req.KeyPEM, csr, req.CSRPEM != nil); err != nil {
 			BadRequest(c, err.Error())
 			return
 		}
-		if oldDomain != "" && !strings.EqualFold(oldDomain, cert.Domain) {
+		if oldDomain != "" && !strings.EqualFold(oldDomain, crt.Domain) {
 			h.Certs.ForgetDomain(oldDomain)
 		}
-		audit.SetDetail(c, "Zertifikat \""+cert.Domain+"\" ersetzt")
-		OK(c, cert)
+		audit.SetDetail(c, "Zertifikat \""+crt.Domain+"\" ersetzt")
+		OK(c, crt)
 		return
 	}
-	if err := h.DB.Save(&cert).Error; err != nil {
+	if err := h.DB.Save(&crt).Error; err != nil {
 		InternalError(c, err.Error())
 		return
 	}
-	if cert.Source == "manual" {
-		if err := h.Certs.UpdateMeta(&cert); err != nil {
+	if crt.Source == "manual" {
+		if err := h.Certs.UpdateMeta(&crt); err != nil {
 			InternalError(c, err.Error())
 			return
 		}
 	}
 	if req.CSRPEM != nil {
-		if cert.Source != "manual" {
+		if crt.Source != "manual" {
 			BadRequest(c, "only manual certificates can store a CSR")
 			return
 		}
-		if err := h.Certs.SetCSR(&cert, *req.CSRPEM); err != nil {
+		if err := h.Certs.SetCSR(&crt, *req.CSRPEM); err != nil {
 			BadRequest(c, err.Error())
 			return
 		}
 	}
-	if oldDomain != "" && !strings.EqualFold(oldDomain, cert.Domain) {
+	if oldDomain != "" && !strings.EqualFold(oldDomain, crt.Domain) {
 		h.Certs.ForgetDomain(oldDomain)
 		_ = h.Certs.LoadAll()
 	}
-	audit.SetDetail(c, "Zertifikat \""+cert.Domain+"\" geändert")
-	OK(c, cert)
+	audit.SetDetail(c, "Zertifikat \""+crt.Domain+"\" geändert")
+	OK(c, crt)
 }
 
 type issueRequest struct {
-	SiteID   string   `json:"site_id"`
-	Domain   string   `json:"domain"`
-	Domains  []string `json:"domains"`
-	Email    string   `json:"email" binding:"omitempty,email"`
-	TenantID string   `json:"tenant_id"`
+	SiteID         string            `json:"site_id"`
+	Domain         string            `json:"domain"`
+	Domains        []string          `json:"domains"`
+	Email          string            `json:"email" binding:"omitempty,email"`
+	TenantID       string            `json:"tenant_id"`
+	ACMEProviderID string            `json:"acme_provider_id"`
+	Mode           string            `json:"mode"`
+	GroupProviders map[string]string `json:"group_providers"`
+}
+
+type issueGroupResult struct {
+	Key           string   `json:"key"`
+	Domains       []string `json:"domains"`
+	ProviderID    string   `json:"provider_id"`
+	CertificateID string   `json:"certificate_id,omitempty"`
+	OK            bool     `json:"ok"`
+	Error         string   `json:"error,omitempty"`
+}
+
+func normalizeIssueProviderID(providerID string) string {
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" || strings.EqualFold(providerID, cert.BuiltinACMEProviderID) {
+		return cert.BuiltinACMEProviderID
+	}
+	return providerID
+}
+
+func hasWildcardDomain(domains []string) string {
+	for _, d := range domains {
+		if strings.HasPrefix(strings.TrimSpace(strings.ToLower(d)), "*.") {
+			return d
+		}
+	}
+	return ""
+}
+
+func (h *CertHandler) deleteOtherSiteACMECerts(siteID uuid.UUID, keep map[uuid.UUID]bool) error {
+	var certs []db.Certificate
+	if err := h.DB.Where("site_id = ? AND source IN ?", siteID, []string{cert.SourceLetsEncrypt, cert.SourceACME}).Find(&certs).Error; err != nil {
+		return err
+	}
+	for _, c := range certs {
+		if keep[c.ID] {
+			continue
+		}
+		_ = h.Certs.DeleteByID(c.ID)
+	}
+	return nil
 }
 
 func (h *CertHandler) Issue(c *gin.Context) {
@@ -223,12 +276,13 @@ func (h *CertHandler) Issue(c *gin.Context) {
 
 	var domains []string
 	siteID := req.SiteID
+	var site db.Site
+	hasSite := false
 	if siteID == "" && (len(req.Domains) > 0 || req.Domain != "") && cl.RoleName != "superadmin" {
 		Forbidden(c, "issuing certificates for free domains requires superadmin")
 		return
 	}
 	if siteID != "" {
-		var site db.Site
 		if err := h.DB.First(&site, "id = ?", siteID).Error; err != nil {
 			NotFound(c, "site not found")
 			return
@@ -237,6 +291,7 @@ func (h *CertHandler) Issue(c *gin.Context) {
 			NotFound(c, "site not found")
 			return
 		}
+		hasSite = true
 		domains = append(domains, site.Domain)
 		for _, d := range site.ExtraDomains {
 			domains = append(domains, d)
@@ -253,6 +308,90 @@ func (h *CertHandler) Issue(c *gin.Context) {
 		BadRequest(c, "no domains provided")
 		return
 	}
+	defaultProvider := normalizeIssueProviderID(req.ACMEProviderID)
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+
+	// Per-domain certificate mode: create one certificate per configured
+	// domain group (apex + www only when www is actually configured).
+	if hasSite && mode == "per_domain" {
+		groups := cert.GroupSiteDomains(domains)
+		if len(groups) == 0 {
+			BadRequest(c, "no domains provided")
+			return
+		}
+		results := make([]issueGroupResult, 0, len(groups))
+		keep := map[uuid.UUID]bool{}
+		successCount := 0
+		for _, g := range groups {
+			providerID := defaultProvider
+			if v, ok := req.GroupProviders[g.Key]; ok && strings.TrimSpace(v) != "" {
+				providerID = normalizeIssueProviderID(v)
+			}
+			res := issueGroupResult{Key: g.Key, Domains: g.Domains, ProviderID: providerID}
+			if w := hasWildcardDomain(g.Domains); w != "" {
+				res.Error = fmt.Sprintf("wildcard domain %q requires DNS-01 (not supported yet)", w)
+				results = append(results, res)
+				continue
+			}
+			valid := cert.FilterPublicDomains(g.Domains)
+			if len(valid) == 0 {
+				res.Error = "keine öffentlich gültige Domain (nur .local/.test/IP?)"
+				results = append(results, res)
+				continue
+			}
+			saved, err := h.Certs.IssueACME(cert.IssueRequest{
+				ProviderID: providerID,
+				Domains:    valid,
+				Email:      req.Email,
+				TenantID:   tenantID,
+				SiteID:     siteID,
+				GroupKey:   g.Key,
+			})
+			if err != nil {
+				res.Error = err.Error()
+			} else {
+				res.OK = true
+				res.CertificateID = saved.ID.String()
+				keep[saved.ID] = true
+				successCount++
+			}
+			results = append(results, res)
+		}
+		status := "issued"
+		if successCount == 0 {
+			status = "failed"
+		} else if successCount < len(groups) {
+			status = "partial"
+		}
+		if status == "issued" {
+			// Remove the old combined/legacy ACME certificate after all groups
+			// were issued successfully. Keep all newly issued group certs.
+			sid, _ := uuid.Parse(siteID)
+			_ = h.deleteOtherSiteACMECerts(sid, keep)
+			if site.CertID != nil {
+				var legacy db.Certificate
+				if err := h.DB.First(&legacy, "id = ?", *site.CertID).Error; err == nil && cert.IsACMESource(legacy.Source) {
+					_ = h.Certs.DeleteByID(legacy.ID)
+				}
+			}
+			if len(results) > 0 && results[0].OK {
+				if id, err := uuid.Parse(results[0].CertificateID); err == nil {
+					h.DB.Model(&db.Site{}).Where("id = ?", sid).Update("cert_id", id)
+				}
+			}
+			_ = h.Certs.LoadAll()
+		}
+		OK(c, gin.H{
+			"status":   status,
+			"mode":     "per_domain",
+			"domains":  domains,
+			"excluded": []string{},
+			"results":  results,
+			"success":  successCount,
+			"failed":   len(groups) - successCount,
+		})
+		return
+	}
 
 	valid := cert.FilterPublicDomains(domains)
 	excluded := []string{}
@@ -265,16 +404,43 @@ func (h *CertHandler) Issue(c *gin.Context) {
 			excluded = append(excluded, d)
 		}
 	}
+	if w := hasWildcardDomain(domains); w != "" {
+		BadRequest(c, fmt.Sprintf("wildcard domain %q requires DNS-01 (not supported yet)", w))
+		return
+	}
 	if len(valid) == 0 {
 		BadRequest(c, "keine öffentlich gültige Domain (nur .local/.test/IP?)")
 		return
 	}
 
-	if err := h.Certs.IssueLetsEncrypt(valid, req.Email, tenantID, siteID); err != nil {
+	groupKey := ""
+	if hasSite {
+		groupKey = cert.ACMEGroupAll
+	}
+	saved, err := h.Certs.IssueACME(cert.IssueRequest{
+		ProviderID: defaultProvider,
+		Domains:    valid,
+		Email:      req.Email,
+		TenantID:   tenantID,
+		SiteID:     siteID,
+		GroupKey:   groupKey,
+	})
+	if err != nil {
 		InternalError(c, err.Error())
 		return
 	}
-	OK(c, gin.H{"domains": valid, "excluded": excluded, "status": "issued"})
+	if hasSite {
+		sid, _ := uuid.Parse(siteID)
+		_ = h.deleteOtherSiteACMECerts(sid, map[uuid.UUID]bool{saved.ID: true})
+		_ = h.Certs.LoadAll()
+	}
+	OK(c, gin.H{
+		"domains":        valid,
+		"excluded":       excluded,
+		"status":         "issued",
+		"certificate_id": saved.ID.String(),
+		"provider_id":    defaultProvider,
+	})
 }
 
 type selfSignedRequest struct {
@@ -411,7 +577,7 @@ func (h *CertHandler) Get(c *gin.Context) {
 		return
 	}
 	var cert db.Certificate
-	if err := h.DB.Select("id, tenant_id, domain, issuer, not_before, not_after, auto_renew, source, email, csr_pem, csr_path, created_at").First(&cert, "id = ?", id).Error; err != nil {
+	if err := h.DB.Select("id, tenant_id, site_id, acme_provider_id, acme_group_key, domain, issuer, not_before, not_after, auto_renew, source, email, csr_pem, csr_path, created_at").First(&cert, "id = ?", id).Error; err != nil {
 		NotFound(c, "cert not found")
 		return
 	}

@@ -12,25 +12,26 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/caddyserver/certmagic"
 	"github.com/google/uuid"
 	"github.com/inboxes-cig/bastion/internal/db"
 	"gorm.io/gorm"
 )
 
 type Manager struct {
-	DB       *gorm.DB
-	dir      string
-	mu       sync.RWMutex
-	cache    map[string]*tls.Certificate
-	Default  *tls.Certificate
-	leCfg    *certmagic.Config
-	leIssuer *certmagic.ACMEIssuer
-	leMu     sync.Mutex
+	DB          *gorm.DB
+	dir         string
+	SecretKey   string
+	mu          sync.RWMutex
+	cache       map[string]*tls.Certificate
+	Default     *tls.Certificate
+	storageOnce sync.Once
+	storage     *DBStorage
+	leMu        sync.Mutex
 }
 
 func NewManager(d *gorm.DB, storageDir string) *Manager {
@@ -42,9 +43,26 @@ func NewManager(d *gorm.DB, storageDir string) *Manager {
 
 func (m *Manager) LoadAll() error {
 	var certs []db.Certificate
-	if err := m.DB.Order("source DESC").Find(&certs).Error; err != nil {
+	if err := m.DB.Find(&certs).Error; err != nil {
 		return err
 	}
+	sort.SliceStable(certs, func(i, j int) bool {
+		pi, pj := certLoadPriority(&certs[i]), certLoadPriority(&certs[j])
+		if pi != pj {
+			return pi < pj
+		}
+		var ti, tj time.Time
+		if certs[i].NotAfter != nil {
+			ti = *certs[i].NotAfter
+		}
+		if certs[j].NotAfter != nil {
+			tj = *certs[j].NotAfter
+		}
+		if !ti.Equal(tj) {
+			return ti.Before(tj)
+		}
+		return certs[i].CreatedAt.Before(certs[j].CreatedAt)
+	})
 	cache := map[string]*tls.Certificate{}
 	for i := range certs {
 		certPEM, keyPEM, err := m.readCertPEM(&certs[i])
@@ -73,6 +91,22 @@ func (m *Manager) LoadAll() error {
 	m.cache = cache
 	m.mu.Unlock()
 	return nil
+}
+
+func certLoadPriority(c *db.Certificate) int {
+	p := 10
+	switch c.Source {
+	case SourceLetsEncrypt, SourceACME:
+		p = 20
+	case "manual":
+		p = 10
+	case "selfsigned":
+		p = 0
+	}
+	if c.ACMEGroupKey != "" && c.ACMEGroupKey != "all" {
+		p += 5
+	}
+	return p
 }
 
 func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {

@@ -116,6 +116,7 @@ func NewRouter(d Deps) *gin.Engine {
 	userH := &UserHandler{DB: d.DB}
 	roleH := &RoleHandler{DB: d.DB}
 	certH := &CertHandler{DB: d.DB, Certs: d.Certs}
+	acmeProvH := &ACMEProviderHandler{DB: d.DB, SecretKey: mfaKey}
 	tmplH := &TemplateHandler{DB: d.DB, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
 	siteH := &SiteHandler{DB: d.DB, Cache: d.Cache, Version: d.Version, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
 	locH := &LocationHandler{DB: d.DB, Cache: d.Cache, AllowPrivateUpstream: d.AllowPrivateUpstream, AllowedUpstreamHosts: d.AllowedUpstreamHosts}
@@ -272,6 +273,11 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.POST("/certificates/self-signed", auth.RequireRole("superadmin", "tenant_admin"), certH.SelfSigned)
 			protected.PUT("/certificates/:id", auth.RequireRole("superadmin", "tenant_admin"), certH.Update)
 			protected.DELETE("/certificates/:id", auth.RequireRole("superadmin", "tenant_admin"), certH.Delete)
+			protected.GET("/acme/providers", acmeProvH.List)
+			protected.POST("/acme/providers", auth.RequireRole("superadmin"), acmeProvH.Create)
+			protected.POST("/acme/providers/test", auth.RequireRole("superadmin"), acmeProvH.Test)
+			protected.PUT("/acme/providers/:id", auth.RequireRole("superadmin"), acmeProvH.Update)
+			protected.DELETE("/acme/providers/:id", auth.RequireRole("superadmin"), acmeProvH.Delete)
 
 			protected.GET("/sites/:id/locations", locH.List)
 			protected.POST("/sites/:id/locations", auth.RequireRole("superadmin", "tenant_admin"), locH.Create)

@@ -4,9 +4,12 @@ import { Card, Button, Input, Textarea, Select, Field, Modal, Table, Alert, Empt
 import Icon from '../components/Icon.jsx'
 import { t } from '../i18n.js'
 
+const emptyProviderForm = { name: '', directory_url: '', eab_enabled: false, eab_key_id: '', eab_hmac: '', email: '', enabled: true }
+
 export default function Certificates() {
   const [items, setItems] = useState(null)
   const [tenants, setTenants] = useState([])
+  const [providers, setProviders] = useState([])
   const [err, setErr] = useState('')
   const [openUpload, setOpenUpload] = useState(false)
   const [form, setForm] = useState({ domain:'', cert_pem:'', key_pem:'', csr_pem:'', tenant_id:'' })
@@ -17,12 +20,33 @@ export default function Certificates() {
   const [msg, setMsg] = useState('')
   const [notice, setNotice] = useState('')
 
+  const [openACME, setOpenACME] = useState(false)
+  const [acmeForm, setAcmeForm] = useState({ provider_id: 'letsencrypt', domains: '', email: '', tenant_id: '' })
+  const [acmeBusy, setAcmeBusy] = useState(false)
+
+  const [openProv, setOpenProv] = useState(false)
+  const [provEditing, setProvEditing] = useState(null)
+  const [provForm, setProvForm] = useState(emptyProviderForm)
+  const [provMsg, setProvMsg] = useState('')
+  const [provBusy, setProvBusy] = useState(false)
+  const [provTestMsg, setProvTestMsg] = useState('')
+
   const cu = getUser()
   const isSuper = cu?.role === 'superadmin'
   const myTenantId = isSuper ? '' : (cu?.tenant_id || '')
 
   const load = () => api('/certificates').then(d=>setItems(d.data||[])).catch(e=>setErr(e.message))
-  useEffect(() => { load(); api('/tenants').then(d=>setTenants(d.data||[])).catch(()=>{}) }, [])
+  const loadProviders = () => api('/acme/providers').then(d=>setProviders(d.data||[])).catch(()=>{})
+  useEffect(() => { load(); loadProviders(); api('/tenants').then(d=>setTenants(d.data||[])).catch(()=>{}) }, [])
+
+  const activeProviders = providers.filter(p => p.enabled !== false)
+  const isACMECert = (c) => c && (c.source === 'letsencrypt' || c.source === 'acme')
+  const providerLabel = (c) => {
+    if (!c) return '—'
+    if (c.source === 'letsencrypt') return "Let's Encrypt"
+    if (c.source === 'acme') return providers.find(p => p.id === c.acme_provider_id)?.name || t('Unbekannt')
+    return '—'
+  }
 
   const upload = async () => {
     try { await api('/certificates', { method:'POST', body: JSON.stringify({ ...form, tenant_id: isSuper ? form.tenant_id : myTenantId }) }); setOpenUpload(false); setForm({domain:'',cert_pem:'',key_pem:'',csr_pem:'',tenant_id:''}); setNotice(''); load() }
@@ -43,7 +67,7 @@ export default function Certificates() {
       const body = {
         domain: editForm.domain,
         tenant_id: isSuper ? editForm.tenant_id : myTenantId,
-        auto_renew: editForm.auto_renew,
+        auto_renew: editing?.source === 'letsencrypt' ? true : editForm.auto_renew,
       }
       if (editForm.cert_pem && editForm.key_pem) {
         body.cert_pem = editForm.cert_pem
@@ -54,6 +78,69 @@ export default function Certificates() {
       setEditing(null)
       load()
     } catch (e) { setMsg(e.message) }
+  }
+
+  const openACMECreate = () => {
+    setMsg(''); setNotice('')
+    setAcmeForm({ provider_id: 'letsencrypt', domains: '', email: '', tenant_id: isSuper ? '' : myTenantId })
+    setOpenACME(true)
+  }
+  const issueACME = async () => {
+    setMsg(''); setNotice(''); setAcmeBusy(true)
+    try {
+      const domains = acmeForm.domains.split(/[\s,]+/).map(x=>x.trim()).filter(Boolean)
+      if (domains.length === 0) { setMsg(t('Mindestens eine Domain angeben.')); setAcmeBusy(false); return }
+      await api('/certificates/issue', { method:'POST', body: JSON.stringify({
+        domains,
+        email: acmeForm.email,
+        tenant_id: isSuper ? acmeForm.tenant_id : myTenantId,
+        acme_provider_id: acmeForm.provider_id || 'letsencrypt',
+        mode: 'combined',
+      }) })
+      setOpenACME(false)
+      setNotice(t('ACME-Zertifikat ausgestellt.'))
+      load()
+    } catch (e) { setMsg(e.message) } finally { setAcmeBusy(false) }
+  }
+
+  const openNewProv = () => {
+    setProvEditing(null); setProvForm(emptyProviderForm); setProvMsg(''); setProvTestMsg(''); setOpenProv(true)
+  }
+  const openEditProv = (p) => {
+    setProvEditing(p)
+    setProvForm({
+      name: p.name || '', directory_url: p.directory_url || '',
+      eab_enabled: !!p.eab_enabled, eab_key_id: p.eab_key_id || '', eab_hmac: '',
+      email: p.email || '', enabled: p.enabled !== false,
+    })
+    setProvMsg(''); setProvTestMsg(''); setOpenProv(true)
+  }
+  const saveProv = async () => {
+    setProvMsg(''); setProvBusy(true)
+    try {
+      const body = { ...provForm, eab_hmac: provForm.eab_enabled ? (provForm.eab_hmac || '') : '' }
+      if (!body.eab_enabled) body.eab_key_id = ''
+      if (provEditing) await api('/acme/providers/'+provEditing.id, { method:'PUT', body: JSON.stringify(body) })
+      else await api('/acme/providers', { method:'POST', body: JSON.stringify(body) })
+      setOpenProv(false)
+      setNotice(t('ACME-Anbieter gespeichert.'))
+      loadProviders()
+    } catch (e) { setProvMsg(e.message) } finally { setProvBusy(false) }
+  }
+  const delProv = async (p) => {
+    if (!confirm(t('ACME-Anbieter löschen?'))) return
+    setProvMsg('')
+    try {
+      await api('/acme/providers/'+p.id, { method:'DELETE' })
+      loadProviders()
+    } catch (e) { setProvMsg(e.message); setNotice('') }
+  }
+  const testProv = async () => {
+    setProvTestMsg('')
+    try {
+      await api('/acme/providers/test', { method:'POST', body: JSON.stringify({ directory_url: provForm.directory_url }) })
+      setProvTestMsg(t('ACME-Verzeichnis erreichbar und gültig.'))
+    } catch (e) { setProvTestMsg('Fehler: ' + e.message) }
   }
 
   const createSelfSigned = async () => {
@@ -98,22 +185,28 @@ export default function Certificates() {
     <div className="space-y-4 max-w-7xl">
       {msg && <Alert variant="error">{msg}</Alert>}
       {notice && <Alert variant="success">{notice}</Alert>}
-      <Alert variant="info">{t("Let's Encrypt-Zertifikate werden pro Site unter Sites → Site → TLS & Zertifikat ausgestellt (inkl. aller Alias-Domains). Hier kannst du manuelle oder selbstsignierte Zertifikate anlegen.")}</Alert>
+      <Alert variant="info">{t("ACME-Zertifikate werden pro Site unter Sites → Site → TLS & Zertifikat (gemeinsam oder einzeln pro Domain) oder hier für freie Domains ausgestellt. Eigene ACME-Directory-URLs und EAB werden von Superadmins verwaltet.")}</Alert>
       <div className="flex flex-wrap gap-2 justify-end">
+        {isSuper && <Button onClick={openACMECreate}><Icon name="certs" className="w-4 h-4" /> {t('ACME-Zertifikat ausstellen')}</Button>}
         <Button variant="secondary" onClick={()=>setOpenUpload(true)}><Icon name="plus" className="w-4 h-4" stroke /> {t('Zertifikat hochladen')}</Button>
-        <Button variant="secondary" onClick={()=>{ setMsg(''); setNotice(''); setOpenSelf(true) }}><Icon name="certs" className="w-4 h-4" stroke /> {t('Selbstsigniert erstellen')}</Button>
+        <Button variant="secondary" onClick={()=>{ setMsg(''); setNotice(''); setOpenSelf(true) }}><Icon name="certs" className="w-4 h-4" /> {t('Selbstsigniert erstellen')}</Button>
       </div>
       <Card className="p-0">
         {items.length === 0 ? (
-          <EmptyState icon="certs" title={t('Keine Zertifikate')} description={t("Lade ein Zertifikat hoch oder stelle eines über die Site-Konfiguration via Let's Encrypt aus.")} />
+          <EmptyState icon="certs" title={t('Keine Zertifikate')} description={t("Lade ein Zertifikat hoch oder stelle eines über die Site-Konfiguration via ACME aus.")} />
         ) : (
-          <Table columns={[t('Domain'),'Issuer',t('Source'),t('Gültig bis'),'Auto-Renew','']} rows={items} renderRow={c=>(
+          <Table columns={[t('Domain'),'Issuer',t('Source'),t('Anbieter'),t('Gültig bis'),'Auto-Renew','']} rows={items} renderRow={c=>(
             <tr key={c.id} className="border-b border-slate-100 hover:bg-slate-50">
               <td className="px-4 py-3 font-medium text-slate-800">{c.domain}</td>
               <td className="px-4 py-3 text-sm text-slate-600">{c.issuer || '—'}</td>
-              <td className="px-4 py-3"><Badge variant={c.source==='letsencrypt'?'green':(c.source==='selfsigned'?'amber':'slate')}>{c.source}</Badge></td>
+              <td className="px-4 py-3">
+                <Badge variant={c.source==='letsencrypt'?'green':(c.source==='acme'?'indigo':(c.source==='selfsigned'?'amber':'slate'))}>
+                  {c.source === 'acme' ? 'ACME' : c.source}
+                </Badge>
+              </td>
+              <td className="px-4 py-3 text-sm text-slate-600">{providerLabel(c)}</td>
               <td className="px-4 py-3 text-sm text-slate-600">{fmt(c.not_after)}</td>
-              <td className="px-4 py-3 text-sm">{c.auto_renew?t('Ja'):'—'}</td>
+              <td className="px-4 py-3 text-sm">{c.source==='letsencrypt' ? t('Ja') : (c.auto_renew ? t('Ja') : '—')}</td>
               <td className="px-4 py-3 text-right">
                 {c.has_csr && <button onClick={()=>downloadCSR(c)} className="p-1.5 text-slate-400 hover:text-emerald-600" title={t('CSR herunterladen')}><Icon name="download" className="w-4 h-4" stroke /></button>}
                 <button onClick={()=>openEdit(c)} className="p-1.5 text-slate-400 hover:text-indigo-600" title={t('Zertifikat bearbeiten')}><Icon name="edit" className="w-4 h-4" stroke /></button>
@@ -123,6 +216,29 @@ export default function Certificates() {
           )} />
         )}
       </Card>
+
+      {isSuper && (
+        <Card title={t('ACME-Anbieter')} subtitle={t('Eigene ACME-Verzeichnis-URLs und optionales External Account Binding (EAB)')}
+          actions={<Button onClick={openNewProv}><Icon name="plus" className="w-4 h-4" stroke /> {t('Anbieter hinzufügen')}</Button>}>
+          {provMsg && !openProv && <div className="mb-3"><Alert variant="error">{provMsg}</Alert></div>}
+          {providers.length === 0 ? (
+            <div className="text-sm text-slate-400">{t('Keine benutzerdefinierten ACME-Anbieter. Let\'s Encrypt ist immer verfügbar.')}</div>
+          ) : (
+            <Table columns={[t('Name'), 'Directory-URL', 'EAB', t('Status'), '']} rows={providers} renderRow={p=>(
+              <tr key={p.id} className="border-b border-slate-100">
+                <td className="px-4 py-3 font-medium text-slate-800">{p.name}</td>
+                <td className="px-4 py-3 text-xs font-mono text-slate-600 break-all">{p.directory_url}</td>
+                <td className="px-4 py-3 text-sm">{p.eab_enabled ? <Badge variant="indigo">{p.eab_key_id || 'EAB'}</Badge> : <span className="text-slate-400">—</span>}</td>
+                <td className="px-4 py-3"><Badge variant={p.enabled ? 'green' : 'slate'}>{p.enabled ? t('aktiv') : t('deaktiviert')}</Badge></td>
+                <td className="px-4 py-3 text-right whitespace-nowrap">
+                  <button onClick={()=>openEditProv(p)} className="p-1.5 text-slate-400 hover:text-indigo-600" title={t('Anbieter bearbeiten')}><Icon name="edit" className="w-4 h-4" stroke /></button>
+                  <button onClick={()=>delProv(p)} className="p-1.5 text-slate-400 hover:text-red-600" title={t('Anbieter löschen')}><Icon name="trash" className="w-4 h-4" stroke /></button>
+                </td>
+              </tr>
+            )} />
+          )}
+        </Card>
+      )}
 
       <Modal open={openUpload} onClose={()=>setOpenUpload(false)} title={t('Zertifikat hochladen')}
         footer={<><Button variant="secondary" onClick={()=>setOpenUpload(false)}>{t('Abbrechen')}</Button><Button onClick={upload}>{t('Hochladen')}</Button></>}>
@@ -143,11 +259,70 @@ export default function Certificates() {
         </div>
       </Modal>
 
+      <Modal open={openACME} onClose={()=>setOpenACME(false)} title={t('ACME-Zertifikat ausstellen')}
+        footer={<><Button variant="secondary" onClick={()=>setOpenACME(false)}>{t('Abbrechen')}</Button><Button onClick={issueACME} disabled={acmeBusy}>{acmeBusy ? t('Stelle aus...') : t('Ausstellen')}</Button></>}>
+        <div className="space-y-4">
+          <Alert variant="info">{t('Es werden nur die angegebenen Domains verwendet; www wird nicht automatisch ergänzt. Wildcard-Domains benötigen DNS-01 und werden noch nicht unterstützt.')}</Alert>
+          <Field label={t('ACME-Anbieter')}>
+            <Select value={acmeForm.provider_id} onChange={e=>setAcmeForm({...acmeForm,provider_id:e.target.value})}>
+              <option value="letsencrypt">Let's Encrypt</option>
+              {activeProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </Select>
+          </Field>
+          <Field label={t('Domains (eine pro Zeile oder mit Komma getrennt)')}>
+            <Textarea value={acmeForm.domains} onChange={e=>setAcmeForm({...acmeForm,domains:e.target.value})} rows={4} placeholder={'example.com\nwww.example.com'} />
+          </Field>
+          <Field label={t('E-Mail für ACME (optional)')}>
+            <Input value={acmeForm.email} onChange={e=>setAcmeForm({...acmeForm,email:e.target.value})} placeholder={t('leer lassen ist erlaubt')} />
+          </Field>
+          <Field label={t('Tenant')}>
+            <Select value={isSuper ? acmeForm.tenant_id : myTenantId} disabled={!isSuper} onChange={e=>setAcmeForm({...acmeForm,tenant_id:e.target.value})}>
+              <option value="">—</option>
+              {tenants.map(tn=><option key={tn.id} value={tn.id}>{tn.name}</option>)}
+            </Select>
+          </Field>
+        </div>
+      </Modal>
+
+      <Modal open={openProv} onClose={()=>setOpenProv(false)} title={provEditing ? t('ACME-Anbieter bearbeiten') : t('ACME-Anbieter hinzufügen')}
+        footer={<><Button variant="secondary" onClick={()=>setOpenProv(false)}>{t('Abbrechen')}</Button><Button onClick={saveProv} disabled={provBusy}>{provBusy ? '...' : t('Speichern')}</Button></>}>
+        <div className="space-y-4">
+          {provMsg && <Alert variant="error">{provMsg}</Alert>}
+          <Field label={t('Name')}>
+            <Input value={provForm.name} onChange={e=>setProvForm({...provForm,name:e.target.value})} placeholder="z. B. ZeroSSL / Sectigo" />
+          </Field>
+          <Field label="ACME Directory URL" hint={t('HTTPS-URL des ACME-Verzeichnisses (directory), z. B. https://acme.example.com/directory')}>
+            <Input value={provForm.directory_url} onChange={e=>setProvForm({...provForm,directory_url:e.target.value})} placeholder="https://acme.example.com/directory" />
+          </Field>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="secondary" size="sm" onClick={testProv} disabled={!provForm.directory_url}>{t('Directory testen')}</Button>
+            {provTestMsg && <span className={`text-sm ${provTestMsg.startsWith('Fehler') ? 'text-red-600' : 'text-emerald-600'}`}>{provTestMsg}</span>}
+          </div>
+          <div className="border-t border-slate-100 pt-3 space-y-3">
+            <Toggle checked={!!provForm.eab_enabled} onChange={v=>setProvForm({...provForm,eab_enabled:v})} label={t('EAB verwenden')} />
+            {provForm.eab_enabled && (
+              <>
+                <Field label="EAB Key ID">
+                  <Input value={provForm.eab_key_id} onChange={e=>setProvForm({...provForm,eab_key_id:e.target.value})} autoComplete="off" />
+                </Field>
+                <Field label="EAB HMAC Key" hint={provEditing?.eab_hmac_set ? t('Leer lassen = unverändert.') : t('Wird verschlüsselt gespeichert und nicht angezeigt.')}>
+                  <Input type="password" value={provForm.eab_hmac} onChange={e=>setProvForm({...provForm,eab_hmac:e.target.value})} autoComplete="new-password" placeholder={provEditing?.eab_hmac_set ? t('leer = unverändert') : ''} />
+                </Field>
+              </>
+            )}
+          </div>
+          <Field label={t('E-Mail für ACME (optional)')}>
+            <Input value={provForm.email} onChange={e=>setProvForm({...provForm,email:e.target.value})} placeholder={t('Standard-Kontaktadresse des Anbieters')} />
+          </Field>
+          <Toggle checked={!!provForm.enabled} onChange={v=>setProvForm({...provForm,enabled:v})} label={t('Anbieter aktiv')} />
+        </div>
+      </Modal>
+
       <Modal open={!!editing} onClose={()=>setEditing(null)} title={t('Zertifikat bearbeiten')}
         footer={<><Button variant="secondary" onClick={()=>setEditing(null)}>{t('Abbrechen')}</Button><Button onClick={saveEdit}>{t('Speichern')}</Button></>}>
         <div className="space-y-4">
-          <Field label={t('Domain')} hint={editing?.source==='letsencrypt' ? t('Bei Let\'s-Encrypt-Zertifikaten ist die Domain durch das Zertifikat vorgegeben.') : undefined}>
-            <Input value={editForm.domain} onChange={e=>setEditForm({...editForm,domain:e.target.value})} disabled={editing?.source==='letsencrypt'} />
+          <Field label={t('Domain')} hint={isACMECert(editing) ? t('Bei ACME-Zertifikaten ist die Domain durch das Zertifikat vorgegeben.') : undefined}>
+            <Input value={editForm.domain} onChange={e=>setEditForm({...editForm,domain:e.target.value})} disabled={isACMECert(editing)} />
           </Field>
           <Field label={t('Tenant')}>
             {isSuper ? (
@@ -158,7 +333,11 @@ export default function Certificates() {
               <Select value={myTenantId} disabled>{tenants.filter(tn=>tn.id===myTenantId).map(tn=><option key={tn.id} value={tn.id}>{tn.name}</option>)}</Select>
             )}
           </Field>
-          <Toggle checked={!!editForm.auto_renew} onChange={v=>setEditForm({...editForm,auto_renew:v})} label={t('Auto-Renew')} />
+          {editing?.source === 'letsencrypt' ? (
+            <div className="text-xs text-slate-500">{t("Let's-Encrypt-Zertifikate werden immer automatisch verlängert.")}</div>
+          ) : (
+            <Toggle checked={!!editForm.auto_renew} onChange={v=>setEditForm({...editForm,auto_renew:v})} label={t('Auto-Renew')} />
+          )}
           {editing?.source === 'manual' && (
             <>
               <div className="text-xs text-slate-500">{t('Leer lassen = unverändert. Beide Felder ausfüllen, um Zertifikat und Schlüssel zu ersetzen.')}</div>
