@@ -8,6 +8,7 @@ const emptyProviderForm = { name: '', directory_url: '', eab_enabled: false, eab
 
 export default function Certificates() {
   const [items, setItems] = useState(null)
+  const [tab, setTab] = useState('certs')
   const [tenants, setTenants] = useState([])
   const [providers, setProviders] = useState([])
   const [err, setErr] = useState('')
@@ -185,6 +186,20 @@ export default function Certificates() {
     <div className="space-y-4 max-w-7xl">
       {msg && <Alert variant="error">{msg}</Alert>}
       {notice && <Alert variant="success">{notice}</Alert>}
+      <div className="flex flex-wrap gap-1 border-b border-slate-200">
+        {[
+          { id: 'certs', label: t('Zertifikate') },
+          ...(isSuper ? [{ id: 'providers', label: t('ACME-Anbieter') }] : []),
+        ].map(x => (
+          <button key={x.id} onClick={() => setTab(x.id)}
+            className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === x.id ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+            {x.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'certs' && (
+      <>
       <Alert variant="info">{t("ACME-Zertifikate werden pro Site unter Sites → Site → TLS & Zertifikat (gemeinsam oder einzeln pro Domain) oder hier für freie Domains ausgestellt. Eigene ACME-Directory-URLs und EAB werden von Superadmins verwaltet.")}</Alert>
       <div className="flex flex-wrap gap-2 justify-end">
         {isSuper && <Button onClick={openACMECreate}><Icon name="certs" className="w-4 h-4" /> {t('ACME-Zertifikat ausstellen')}</Button>}
@@ -216,8 +231,10 @@ export default function Certificates() {
           )} />
         )}
       </Card>
+      </>
+      )}
 
-      {isSuper && (
+      {tab === 'providers' && isSuper && (
         <Card title={t('ACME-Anbieter')} subtitle={t('Eigene ACME-Verzeichnis-URLs und optionales External Account Binding (EAB)')}
           actions={<Button onClick={openNewProv}><Icon name="plus" className="w-4 h-4" stroke /> {t('Anbieter hinzufügen')}</Button>}>
           {provMsg && !openProv && <div className="mb-3"><Alert variant="error">{provMsg}</Alert></div>}
