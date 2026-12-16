@@ -51,13 +51,16 @@ var catalog = []Bot{
 	{ID: "gptbot", Name: "GPTBot (OpenAI)", Category: CategoryAI, re: regexp.MustCompile(`(?i)GPTBot`)},
 	{ID: "chatgpt-user", Name: "ChatGPT-User", Category: CategoryAI, re: regexp.MustCompile(`(?i)ChatGPT-User`)},
 	{ID: "oai-searchbot", Name: "OAI-SearchBot", Category: CategoryAI, re: regexp.MustCompile(`(?i)OAI-SearchBot`)},
-	{ID: "claudebot", Name: "ClaudeBot (Anthropic)", Category: CategoryAI, re: regexp.MustCompile(`(?i)ClaudeBot|Claude-Web|anthropic-ai`)},
-	{ID: "perplexitybot", Name: "PerplexityBot", Category: CategoryAI, re: regexp.MustCompile(`(?i)PerplexityBot`)},
+	{ID: "claudebot", Name: "ClaudeBot (Anthropic)", Category: CategoryAI, re: regexp.MustCompile(`(?i)ClaudeBot|Claude-Web|Claude-SearchBot|Claude-User|anthropic-ai`)},
+	{ID: "perplexitybot", Name: "PerplexityBot", Category: CategoryAI, re: regexp.MustCompile(`(?i)PerplexityBot|Perplexity-User`)},
+	{ID: "mistralai-user", Name: "Mistral AI User", Category: CategoryAI, re: regexp.MustCompile(`(?i)MistralAI-User`)},
 	{ID: "ccbot", Name: "CCBot (Common Crawl)", Category: CategoryAI, re: regexp.MustCompile(`(?i)CCBot`)},
 	{ID: "google-extended", Name: "Google-Extended", Category: CategoryAI, re: regexp.MustCompile(`(?i)Google-Extended`)},
+	{ID: "google-cloudvertexbot", Name: "Google Cloud VertexBot", Category: CategoryAI, re: regexp.MustCompile(`(?i)Google-CloudVertexBot`)},
 	{ID: "bytespider", Name: "Bytespider", Category: CategoryAI, re: regexp.MustCompile(`(?i)Bytespider`)},
 	{ID: "amazonbot", Name: "Amazonbot", Category: CategoryAI, re: regexp.MustCompile(`(?i)Amazonbot`), VerifyDomains: []string{"amazonbot.amazon.com", "amazon.com"}},
-	{ID: "meta-externalagent", Name: "Meta External Agent", Category: CategoryAI, re: regexp.MustCompile(`(?i)meta-externalagent|meta-externalfetcher`)},
+	{ID: "meta-externalagent", Name: "Meta External Agent", Category: CategoryAI, re: regexp.MustCompile(`(?i)meta-externalagent|meta-externalfetcher|meta-webindexer`)},
+	{ID: "elevenlabs-crawler", Name: "ElevenLabs Crawler", Category: CategoryAI, re: regexp.MustCompile(`(?i)ElevenlabsCrawler`)},
 	{ID: "cohere-ai", Name: "Cohere AI", Category: CategoryAI, re: regexp.MustCompile(`(?i)cohere-ai`)},
 	{ID: "youbot", Name: "YouBot", Category: CategoryAI, re: regexp.MustCompile(`(?i)YouBot`)},
 	{ID: "timpibot", Name: "Timpibot", Category: CategoryAI, re: regexp.MustCompile(`(?i)Timpibot`)},
@@ -78,6 +81,8 @@ var catalog = []Bot{
 	{ID: "screamingfrog", Name: "Screaming Frog", Category: CategorySEO, re: regexp.MustCompile(`(?i)Screaming Frog`)},
 	{ID: "sitebulb", Name: "Sitebulb", Category: CategorySEO, re: regexp.MustCompile(`(?i)Sitebulb`)},
 	{ID: "blexbot", Name: "BLEXBot", Category: CategorySEO, re: regexp.MustCompile(`(?i)BLEXBot`)},
+	{ID: "serpstat", Name: "SerpstatBot", Category: CategorySEO, re: regexp.MustCompile(`(?i)serpstatbot`)},
+	{ID: "seranking", Name: "SE Ranking BacklinksBot", Category: CategorySEO, re: regexp.MustCompile(`(?i)SERankingBacklinksBot`)},
 
 	// Social / link previews
 	{ID: "facebookexternalhit", Name: "Facebook / Meta", Category: CategorySocial, re: regexp.MustCompile(`(?i)facebookexternalhit|facebookcatalog`)},
@@ -93,6 +98,7 @@ var catalog = []Bot{
 	{ID: "vkshare", Name: "VK Share", Category: CategorySocial, re: regexp.MustCompile(`(?i)vkShare`)},
 	{ID: "mastodon", Name: "Mastodon", Category: CategorySocial, re: regexp.MustCompile(`(?i)Mastodon`)},
 	{ID: "embedly", Name: "Embedly", Category: CategorySocial, re: regexp.MustCompile(`(?i)Embedly`)},
+	{ID: "nextcloud-server-crawler", Name: "Nextcloud Server Crawler", Category: CategorySocial, re: regexp.MustCompile(`(?i)Nextcloud-Server-Crawler`)},
 
 	// Feed readers
 	{ID: "feedly", Name: "Feedly", Category: CategoryFeed, re: regexp.MustCompile(`(?i)Feedly`)},
@@ -122,13 +128,17 @@ var catalog = []Bot{
 	{ID: "censys", Name: "Censys", Category: CategorySecurity, re: regexp.MustCompile(`(?i)CensysInspect`)},
 	{ID: "shodan", Name: "Shodan", Category: CategorySecurity, re: regexp.MustCompile(`(?i)Shodan`)},
 	{ID: "zoomeye", Name: "ZoomEye", Category: CategorySecurity, re: regexp.MustCompile(`(?i)ZoomEye`)},
-	{ID: "netcraft", Name: "Netcraft", Category: CategorySecurity, re: regexp.MustCompile(`(?i)NetcraftSurveyAgent`)},
+	{ID: "netcraft", Name: "Netcraft", Category: CategorySecurity, re: regexp.MustCompile(`(?i)NetcraftSurveyAgent|Netcraft Web Server Survey|Netcraft`)},
 	{ID: "binaryedge", Name: "BinaryEdge", Category: CategorySecurity, re: regexp.MustCompile(`(?i)BinaryEdge`)},
 	{ID: "criminalip", Name: "Criminal IP", Category: CategorySecurity, re: regexp.MustCompile(`(?i)CriminalIP`)},
 	{ID: "greynoise", Name: "GreyNoise", Category: CategorySecurity, re: regexp.MustCompile(`(?i)GreyNoise`)},
 	{ID: "securitytrails", Name: "SecurityTrails", Category: CategorySecurity, re: regexp.MustCompile(`(?i)SecurityTrails`)},
 	{ID: "resecurity", Name: "Resecurity", Category: CategorySecurity, re: regexp.MustCompile(`(?i)Resecurity`)},
 	{ID: "internetmeasurement", Name: "Internet Measurement", Category: CategorySecurity, re: regexp.MustCompile(`(?i)InternetMeasurement`)},
+	{ID: "zgrab", Name: "Zgrab", Category: CategorySecurity, re: regexp.MustCompile(`(?i)zgrab/`)},
+	{ID: "leakix", Name: "LeakIX", Category: CategorySecurity, re: regexp.MustCompile(`(?i)l9scan|LeakIX`)},
+	{ID: "recordedfuture", Name: "Recorded Future", Category: CategorySecurity, re: regexp.MustCompile(`(?i)RecordedFuture`)},
+	{ID: "paloalto", Name: "Palo Alto Networks", Category: CategorySecurity, re: regexp.MustCompile(`(?i)Palo Alto Networks`)},
 }
 
 var categoryOrder = map[string]int{

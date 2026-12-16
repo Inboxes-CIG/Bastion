@@ -35,6 +35,11 @@ type Entry struct {
 	Proto       string    `json:"proto"`
 	Admin       bool      `json:"admin"`
 	Worker      string    `json:"worker,omitempty"`
+
+	// Computed for API responses (not persisted in JSONL/ring entries).
+	AgentLabel    string `json:"agent_label,omitempty"`
+	AgentCategory string `json:"agent_category,omitempty"`
+	AgentBot      bool   `json:"agent_is_bot,omitempty"`
 }
 
 type SiteStat struct {

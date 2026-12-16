@@ -400,11 +400,13 @@ func (h *StatsHandler) Logs(c *gin.Context) {
 			return
 		}
 		entries, total := h.Log.QueryFile(file, q)
+		accesslog.AnnotateEntries(entries)
 		c.Header("X-Total-Count", strconv.Itoa(total))
 		OK(c, entries)
 		return
 	}
 	entries, total := h.Log.Query(q)
+	accesslog.AnnotateEntries(entries)
 	c.Header("X-Total-Count", strconv.Itoa(total))
 	OK(c, entries)
 }

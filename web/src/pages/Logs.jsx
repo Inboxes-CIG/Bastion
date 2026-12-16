@@ -251,7 +251,7 @@ export default function Logs() {
                     </td>
                     <td className="px-3 py-2 align-top">
                       <div className="font-mono text-xs text-slate-600">{e.client_ip}</div>
-                      <div className="text-[11px] text-slate-400 truncate max-w-[240px]" title={e.user_agent || ''}>{clientLabel(e.user_agent) || '-'}</div>
+                      <div className="text-[11px] text-slate-400 truncate max-w-[240px]" title={e.user_agent || ''}>{e.agent_label || clientLabel(e.user_agent) || '-'}</div>
                     </td>
                     <td className="px-3 py-2 align-top">
                       <div className="text-xs font-medium text-slate-700">{e.method}</div>

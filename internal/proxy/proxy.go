@@ -798,7 +798,7 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if policy.GeoExempt {
 				botGeoExempted = true
 			}
-		} else if info := bot.Detect(r.UserAgent()); info != nil {
+		} else if info := bot.DetectOrUnknown(r.UserAgent()); info != nil {
 			allowListed := bot.Contains(policy.Allow, info.ID)
 			blockReason := ""
 			switch policy.Mode {
@@ -824,7 +824,11 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 			if blockReason != "" {
 				entry.Blocked = true
 				entry.BlockReason = blockReason
-				log.Printf("bot: block=%s bot=%s host=%s ip=%s", blockReason, info.ID, entry.Host, entry.ClientIP)
+				botName := info.ID
+				if botName == "" {
+					botName = info.Name
+				}
+				log.Printf("bot: block=%s bot=%s host=%s ip=%s", blockReason, botName, entry.Host, entry.ClientIP)
 				silentBlock(sw)
 				return
 			}
