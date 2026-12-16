@@ -23,6 +23,8 @@ type ACMEProviderHandler struct {
 type acmeProviderRequest struct {
 	Name         string `json:"name"`
 	DirectoryURL string `json:"directory_url"`
+	Profile      string `json:"profile"`
+	ValidityDays int    `json:"validity_days"`
 	EABEnabled   *bool  `json:"eab_enabled"`
 	EABKeyID     string `json:"eab_key_id"`
 	EABHMAC      string `json:"eab_hmac"`
@@ -34,6 +36,8 @@ type acmeProviderView struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	DirectoryURL string `json:"directory_url"`
+	Profile      string `json:"profile"`
+	ValidityDays int    `json:"validity_days"`
 	EABEnabled   bool   `json:"eab_enabled"`
 	EABKeyID     string `json:"eab_key_id"`
 	EABHMACSet   bool   `json:"eab_hmac_set"`
@@ -46,12 +50,37 @@ func providerView(p db.ACMEProvider) acmeProviderView {
 		ID:           p.ID.String(),
 		Name:         p.Name,
 		DirectoryURL: p.DirectoryURL,
+		Profile:      p.Profile,
+		ValidityDays: p.ValidityDays,
 		EABEnabled:   p.EABEnabled,
 		EABKeyID:     p.EABKeyID,
 		EABHMACSet:   strings.TrimSpace(p.EABHMACEnc) != "",
 		Email:        p.Email,
 		Enabled:      p.Enabled,
 	}
+}
+
+func validateProviderProfile(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if len(raw) > 100 {
+		return "", fmt.Errorf("profile too long (max 100 characters)")
+	}
+	for _, r := range raw {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-') {
+			return "", fmt.Errorf("invalid profile name")
+		}
+	}
+	return raw, nil
+}
+
+func validateValidityDays(days int) error {
+	if days < 0 || days > 3650 {
+		return fmt.Errorf("validity_days must be between 0 and 3650")
+	}
+	return nil
 }
 
 func validateDirectoryURL(raw string) (string, error) {
@@ -149,6 +178,15 @@ func (h *ACMEProviderHandler) Create(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
+	profile, err := validateProviderProfile(req.Profile)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	if err := validateValidityDays(req.ValidityDays); err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
 	eabEnabled := false
 	if req.EABEnabled != nil {
 		eabEnabled = *req.EABEnabled
@@ -162,6 +200,8 @@ func (h *ACMEProviderHandler) Create(c *gin.Context) {
 		ID:           id,
 		Name:         name,
 		DirectoryURL: dirURL,
+		Profile:      profile,
+		ValidityDays: req.ValidityDays,
 		EABEnabled:   eabEnabled,
 		Email:        email,
 		Enabled:      enabled,
@@ -227,12 +267,23 @@ func (h *ACMEProviderHandler) Update(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
+	profile, err := validateProviderProfile(req.Profile)
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	if err := validateValidityDays(req.ValidityDays); err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
 	eabEnabled := p.EABEnabled
 	if req.EABEnabled != nil {
 		eabEnabled = *req.EABEnabled
 	}
 	p.Name = name
 	p.DirectoryURL = dirURL
+	p.Profile = profile
+	p.ValidityDays = req.ValidityDays
 	p.Email = email
 	p.EABEnabled = eabEnabled
 	if req.Enabled != nil {

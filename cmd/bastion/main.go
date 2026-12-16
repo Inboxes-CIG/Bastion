@@ -390,11 +390,10 @@ func main() {
 					if err := database.First(&fresh, "id = ?", id).Error; err != nil {
 						return
 					}
-					// Another worker may have renewed it while we waited.
-					if fresh.NotAfter == nil || fresh.NotAfter.After(cutoff) {
+					if !cert.IsACMESource(fresh.Source) || (fresh.Source == cert.SourceACME && !fresh.AutoRenew) {
 						return
 					}
-					if !cert.IsACMESource(fresh.Source) || (fresh.Source == cert.SourceACME && !fresh.AutoRenew) {
+					if !cert.RenewalDue(&fresh, time.Now()) {
 						return
 					}
 					tenant := ""

@@ -39,6 +39,29 @@ func TestValidateProviderEmail(t *testing.T) {
 	}
 }
 
+func TestValidateProviderProfileAndValidity(t *testing.T) {
+	for _, raw := range []string{"", "classic", "shortlived", "tls-server_2026.v1"} {
+		if _, err := validateProviderProfile(raw); err != nil {
+			t.Fatalf("valid profile %q rejected: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{"bad profile", "bad/profile", "bad:profile", "a" + string(make([]byte, 100))} {
+		if _, err := validateProviderProfile(raw); err == nil {
+			t.Fatalf("invalid profile %q accepted", raw)
+		}
+	}
+	for _, n := range []int{0, 1, 90, 365, 3650} {
+		if err := validateValidityDays(n); err != nil {
+			t.Fatalf("valid validity %d rejected: %v", n, err)
+		}
+	}
+	for _, n := range []int{-1, 3651} {
+		if err := validateValidityDays(n); err == nil {
+			t.Fatalf("invalid validity %d accepted", n)
+		}
+	}
+}
+
 func TestNormalizeIssueProviderID(t *testing.T) {
 	for _, in := range []string{"", "letsencrypt", "LEtsEncrypt"} {
 		if got := normalizeIssueProviderID(in); got != "letsencrypt" {

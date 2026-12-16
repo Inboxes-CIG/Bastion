@@ -845,6 +845,13 @@ const en = {
   'Einzelzertifikate ausgestellt: {count} Gruppen.': 'Issued individual certificates: {count} groups.',
   'Teilweise ausgestellt: {ok} von {total} Gruppen.': 'Partially issued: {ok} of {total} groups.',
   'Ausstellung fehlgeschlagen.': 'Issuance failed.',
+  'Laufzeit (Tage, optional)': 'Validity (days, optional)',
+  '0 = Standard des Anbieters. Wird als ACME-notAfter-Wunsch übermittelt; der Anbieter kann abweichende Laufzeiten vergeben.': '0 = provider default. Sent as an ACME notAfter request; the provider may issue a different validity.',
+  'ACME-Profil (optional)': 'ACME profile (optional)',
+  'Profilname aus dem ACME-Directory (meta.profiles), z. B. shortlived. Leer = Standardprofil.': 'Profile name from the ACME directory (meta.profiles), e.g. shortlived. Empty = default profile.',
+  'Laufzeit / Profil': 'Validity / profile',
+  'Tage': 'days',
+  'Standard': 'Default',
 }
 
 const LANGS_KEY = 'bastion_lang'

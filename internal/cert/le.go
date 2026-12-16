@@ -42,6 +42,8 @@ type acmeProvider struct {
 	ID           string
 	Name         string
 	DirectoryURL string
+	Profile      string
+	ValidityDays int
 	EABEnabled   bool
 	EABKeyID     string
 	EABHMAC      string
@@ -161,6 +163,8 @@ func (m *Manager) loadProvider(providerID string, requireEnabled bool) (*acmePro
 		ID:           row.ID.String(),
 		Name:         row.Name,
 		DirectoryURL: row.DirectoryURL,
+		Profile:      row.Profile,
+		ValidityDays: row.ValidityDays,
 		EABEnabled:   row.EABEnabled,
 		EABKeyID:     row.EABKeyID,
 		EABHMAC:      hmacKey,
@@ -187,6 +191,10 @@ func (m *Manager) acmeClient(p *acmeProvider, email string) (*certmagic.ACMEIssu
 		contact = strings.TrimSpace(p.Email)
 	}
 	template.Email = contact
+	template.Profile = strings.TrimSpace(p.Profile)
+	if p.ValidityDays > 0 {
+		template.NotAfter = time.Duration(p.ValidityDays) * 24 * time.Hour
+	}
 	if p.EABEnabled {
 		template.ExternalAccount = &acme.EAB{KeyID: p.EABKeyID, MACKey: p.EABHMAC}
 	}
@@ -516,6 +524,37 @@ func (m *Manager) handleHTTPChallenge(w http.ResponseWriter, r *http.Request) bo
 		}
 	}
 	return false
+}
+
+// RenewalLead returns when before expiry a certificate should be renewed.
+// Long-lived certificates renew at most 30 days before expiry (preserving the
+// historical Let's Encrypt behavior), while shorter-lived certificates renew
+// at one third of their lifetime so short ACME profiles do not loop.
+func RenewalLead(c *db.Certificate) time.Duration {
+	const defaultLead = 30 * 24 * time.Hour
+	if c == nil || c.NotAfter == nil || c.NotBefore == nil {
+		return defaultLead
+	}
+	lifetime := c.NotAfter.Sub(*c.NotBefore)
+	if lifetime <= 0 {
+		return defaultLead
+	}
+	lead := lifetime / 3
+	if lead > defaultLead {
+		lead = defaultLead
+	}
+	if lead < time.Hour {
+		lead = time.Hour
+	}
+	return lead
+}
+
+// RenewalDue reports whether the certificate has entered its renewal window.
+func RenewalDue(c *db.Certificate, now time.Time) bool {
+	if c == nil || c.NotAfter == nil {
+		return false
+	}
+	return !now.Before(c.NotAfter.Add(-RenewalLead(c)))
 }
 
 // CheckACMEDirectory verifies that the URL responds with a valid ACME
