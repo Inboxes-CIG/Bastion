@@ -92,3 +92,33 @@ func TestRenewalWindowAdaptsToLifetime(t *testing.T) {
 		t.Fatal("nil dates must fall back to 30 days")
 	}
 }
+
+func TestRenewalLeadConfiguredDays(t *testing.T) {
+	now := time.Now()
+	nb := now.Add(-time.Hour)
+	na90 := nb.Add(90 * 24 * time.Hour)
+	c90 := &db.Certificate{NotBefore: &nb, NotAfter: &na90}
+	if got := RenewalLeadForDays(c90, 30); got != 30*24*time.Hour {
+		t.Fatalf("90d configured 30d lead = %v", got)
+	}
+	if got := RenewalLeadForDays(c90, 80); got != 60*24*time.Hour {
+		t.Fatalf("lead must cap at 2/3 lifetime, got %v", got)
+	}
+	if got := RenewalLeadForDays(c90, 0); got != 30*24*time.Hour {
+		t.Fatalf("0 must keep automatic lead, got %v", got)
+	}
+	na6 := nb.Add(6 * 24 * time.Hour)
+	c6 := &db.Certificate{NotBefore: &nb, NotAfter: &na6}
+	if got := RenewalLeadForDays(c6, 2); got != 2*24*time.Hour {
+		t.Fatalf("6d configured 2d lead = %v", got)
+	}
+	if got := RenewalLeadForDays(c6, 5); got != 4*24*time.Hour {
+		t.Fatalf("6d lead cap = %v, want 4d", got)
+	}
+	if RenewalDueWithDays(c6, now.Add(3*24*time.Hour), 2) {
+		t.Fatal("6d cert with 2d lead must not renew 3d before expiry")
+	}
+	if !RenewalDueWithDays(c6, now.Add(4*24*time.Hour), 2) {
+		t.Fatal("6d cert with 2d lead must renew 4d after issue (2d before expiry)")
+	}
+}

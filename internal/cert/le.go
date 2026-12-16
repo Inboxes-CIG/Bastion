@@ -551,10 +551,36 @@ func RenewalLead(c *db.Certificate) time.Duration {
 
 // RenewalDue reports whether the certificate has entered its renewal window.
 func RenewalDue(c *db.Certificate, now time.Time) bool {
+	return RenewalDueWithDays(c, now, 0)
+}
+
+// RenewalLeadForDays resolves the renewal lead for a certificate using an
+// explicit provider setting (days before expiry). Zero keeps the automatic
+// rule. The lead is capped at two thirds of the actual certificate lifetime
+// so a misconfigured value cannot cause an immediate renewal loop.
+func RenewalLeadForDays(c *db.Certificate, configuredDays int) time.Duration {
+	if configuredDays <= 0 {
+		return RenewalLead(c)
+	}
+	lead := time.Duration(configuredDays) * 24 * time.Hour
+	if c != nil && c.NotAfter != nil && c.NotBefore != nil {
+		if lifetime := c.NotAfter.Sub(*c.NotBefore); lifetime > 0 {
+			maxLead := lifetime * 2 / 3
+			if lead > maxLead {
+				lead = maxLead
+			}
+		}
+	}
+	return lead
+}
+
+// RenewalDueWithDays reports whether the certificate has entered its renewal
+// window using the provider's explicit days-before-expiry setting (0 = auto).
+func RenewalDueWithDays(c *db.Certificate, now time.Time, configuredDays int) bool {
 	if c == nil || c.NotAfter == nil {
 		return false
 	}
-	return !now.Before(c.NotAfter.Add(-RenewalLead(c)))
+	return !now.Before(c.NotAfter.Add(-RenewalLeadForDays(c, configuredDays)))
 }
 
 // CheckACMEDirectory verifies that the URL responds with a valid ACME

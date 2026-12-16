@@ -852,6 +852,11 @@ const en = {
   'Laufzeit / Profil': 'Validity / profile',
   'Tage': 'days',
   'Standard': 'Default',
+  'Erneuerung': 'Renewal',
+  'Erneuerung vor Ablauf (Tage, optional)': 'Renew before expiry (days, optional)',
+  '0 = automatisch (1/3 der Laufzeit, max. 30 Tage). Fester Wert für alle Zertifikate dieses Anbieters; zu große Werte werden auf 2/3 der tatsächlichen Laufzeit begrenzt.': '0 = automatic (1/3 of lifetime, max. 30 days). Fixed value for all certificates of this provider; values that are too large are capped at 2/3 of the actual lifetime.',
+  'vor Ablauf': 'before expiry',
+  'Automatisch': 'Automatic',
 }
 
 const LANGS_KEY = 'bastion_lang'

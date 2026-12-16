@@ -60,6 +60,18 @@ func TestValidateProviderProfileAndValidity(t *testing.T) {
 			t.Fatalf("invalid validity %d accepted", n)
 		}
 	}
+	for _, tc := range []struct {
+		days, validity int
+		ok             bool
+	}{
+		{0, 0, true}, {0, 90, true}, {30, 90, true}, {60, 90, true},
+		{365, 0, true}, {366, 0, false}, {-1, 90, false}, {90, 90, false}, {6, 6, false}, {5, 6, true},
+	} {
+		err := validateRenewBeforeDays(tc.days, tc.validity)
+		if (err == nil) != tc.ok {
+			t.Fatalf("validateRenewBeforeDays(%d,%d) err=%v ok=%v", tc.days, tc.validity, err, tc.ok)
+		}
+	}
 }
 
 func TestNormalizeIssueProviderID(t *testing.T) {

@@ -246,18 +246,19 @@ type SiteLocation struct {
 // ACMEProvider stores a custom ACME directory/account profile. EABHMACEnc is
 // AES-GCM encrypted with the instance secret and never returned by the API.
 type ACMEProvider struct {
-	ID           uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	Name         string    `gorm:"not null" json:"name"`
-	DirectoryURL string    `gorm:"not null" json:"directory_url"`
-	Profile      string    `gorm:"size:100" json:"profile"`
-	ValidityDays int       `gorm:"not null;default:0" json:"validity_days"`
-	EABEnabled   bool      `gorm:"not null;default:false" json:"eab_enabled"`
-	EABKeyID     string    `json:"eab_key_id"`
-	EABHMACEnc   string    `gorm:"type:text" json:"-"`
-	Email        string    `json:"email"`
-	Enabled      bool      `gorm:"not null;default:true" json:"enabled"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID              uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Name            string    `gorm:"not null" json:"name"`
+	DirectoryURL    string    `gorm:"not null" json:"directory_url"`
+	Profile         string    `gorm:"size:100" json:"profile"`
+	ValidityDays    int       `gorm:"not null;default:0" json:"validity_days"`
+	RenewBeforeDays int       `gorm:"not null;default:0" json:"renew_before_days"`
+	EABEnabled      bool      `gorm:"not null;default:false" json:"eab_enabled"`
+	EABKeyID        string    `json:"eab_key_id"`
+	EABHMACEnc      string    `gorm:"type:text" json:"-"`
+	Email           string    `json:"email"`
+	Enabled         bool      `gorm:"not null;default:true" json:"enabled"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 type Certificate struct {

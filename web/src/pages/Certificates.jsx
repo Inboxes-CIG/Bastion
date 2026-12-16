@@ -4,7 +4,7 @@ import { Card, Button, Input, Textarea, Select, Field, Modal, Table, Alert, Empt
 import Icon from '../components/Icon.jsx'
 import { t } from '../i18n.js'
 
-const emptyProviderForm = { name: '', directory_url: '', profile: '', validity_days: 0, eab_enabled: false, eab_key_id: '', eab_hmac: '', email: '', enabled: true }
+const emptyProviderForm = { name: '', directory_url: '', profile: '', validity_days: 0, renew_before_days: 0, eab_enabled: false, eab_key_id: '', eab_hmac: '', email: '', enabled: true }
 
 export default function Certificates() {
   const [items, setItems] = useState(null)
@@ -112,6 +112,7 @@ export default function Certificates() {
     setProvForm({
       name: p.name || '', directory_url: p.directory_url || '',
       profile: p.profile || '', validity_days: Number(p.validity_days) || 0,
+      renew_before_days: Number(p.renew_before_days) || 0,
       eab_enabled: !!p.eab_enabled, eab_key_id: p.eab_key_id || '', eab_hmac: '',
       email: p.email || '', enabled: p.enabled !== false,
     })
@@ -120,7 +121,7 @@ export default function Certificates() {
   const saveProv = async () => {
     setProvMsg(''); setProvBusy(true)
     try {
-      const body = { ...provForm, validity_days: Number(provForm.validity_days) || 0, eab_hmac: provForm.eab_enabled ? (provForm.eab_hmac || '') : '' }
+      const body = { ...provForm, validity_days: Number(provForm.validity_days) || 0, renew_before_days: Number(provForm.renew_before_days) || 0, eab_hmac: provForm.eab_enabled ? (provForm.eab_hmac || '') : '' }
       if (!body.eab_enabled) body.eab_key_id = ''
       if (provEditing) await api('/acme/providers/'+provEditing.id, { method:'PUT', body: JSON.stringify(body) })
       else await api('/acme/providers', { method:'POST', body: JSON.stringify(body) })
@@ -242,7 +243,7 @@ export default function Certificates() {
           {providers.length === 0 ? (
             <div className="text-sm text-slate-400">{t('Keine benutzerdefinierten ACME-Anbieter. Let\'s Encrypt ist immer verfügbar.')}</div>
           ) : (
-            <Table columns={[t('Name'), 'Directory-URL', 'EAB', t('Laufzeit / Profil'), t('Status'), '']} rows={providers} renderRow={p=>(
+            <Table columns={[t('Name'), 'Directory-URL', 'EAB', t('Laufzeit / Profil'), t('Erneuerung'), t('Status'), '']} rows={providers} renderRow={p=>(
               <tr key={p.id} className="border-b border-slate-100">
                 <td className="px-4 py-3 font-medium text-slate-800">{p.name}</td>
                 <td className="px-4 py-3 text-xs font-mono text-slate-600 break-all">{p.directory_url}</td>
@@ -250,6 +251,9 @@ export default function Certificates() {
                 <td className="px-4 py-3 text-xs text-slate-600">
                   <div>{p.validity_days > 0 ? `${p.validity_days} ${t('Tage')}` : t('Standard')}</div>
                   {p.profile && <div className="font-mono text-[11px] text-slate-400">{p.profile}</div>}
+                </td>
+                <td className="px-4 py-3 text-xs text-slate-600">
+                  {p.renew_before_days > 0 ? `${p.renew_before_days} ${t('Tage')} ${t('vor Ablauf')}` : t('Automatisch')}
                 </td>
                 <td className="px-4 py-3"><Badge variant={p.enabled ? 'green' : 'slate'}>{p.enabled ? t('aktiv') : t('deaktiviert')}</Badge></td>
                 <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -328,6 +332,9 @@ export default function Certificates() {
               <Input value={provForm.profile} onChange={e=>setProvForm({...provForm,profile:e.target.value})} placeholder="z. B. shortlived" />
             </Field>
           </div>
+          <Field label={t('Erneuerung vor Ablauf (Tage, optional)')} hint={t('0 = automatisch (1/3 der Laufzeit, max. 30 Tage). Fester Wert für alle Zertifikate dieses Anbieters; zu große Werte werden auf 2/3 der tatsächlichen Laufzeit begrenzt.')}>
+            <Input type="number" min="0" max="365" value={provForm.renew_before_days} onChange={e=>setProvForm({...provForm,renew_before_days:Number(e.target.value)||0})} />
+          </Field>
           <div className="border-t border-slate-100 pt-3 space-y-3">
             <Toggle checked={!!provForm.eab_enabled} onChange={v=>setProvForm({...provForm,eab_enabled:v})} label={t('EAB verwenden')} />
             {provForm.eab_enabled && (

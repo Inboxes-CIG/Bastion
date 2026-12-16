@@ -378,8 +378,15 @@ func main() {
 	// storage lets any instance answer the HTTP-01 challenge.
 	go func() {
 		runRenewal := func() {
+			var maxRenew int
+			_ = database.Model(&db.ACMEProvider{}).Select("COALESCE(MAX(renew_before_days), 0)").Scan(&maxRenew).Error
+			window := 30 * 24 * time.Hour
+			if d := time.Duration(maxRenew) * 24 * time.Hour; d > window {
+				window = d
+			}
+			now := time.Now()
+			cutoff := now.Add(window)
 			var certs []db.Certificate
-			cutoff := time.Now().Add(30 * 24 * time.Hour)
 			if err := database.Where("not_after IS NOT NULL AND not_after < ? AND (source = ? OR (source = ? AND auto_renew = ?))", cutoff, cert.SourceLetsEncrypt, cert.SourceACME, true).Find(&certs).Error; err != nil {
 				return
 			}
@@ -393,7 +400,14 @@ func main() {
 					if !cert.IsACMESource(fresh.Source) || (fresh.Source == cert.SourceACME && !fresh.AutoRenew) {
 						return
 					}
-					if !cert.RenewalDue(&fresh, time.Now()) {
+					renewBeforeDays := 0
+					if fresh.Source == cert.SourceACME && fresh.ACMEProviderID != nil {
+						var prov db.ACMEProvider
+						if err := database.Select("id, renew_before_days").First(&prov, "id = ?", *fresh.ACMEProviderID).Error; err == nil {
+							renewBeforeDays = prov.RenewBeforeDays
+						}
+					}
+					if !cert.RenewalDueWithDays(&fresh, time.Now(), renewBeforeDays) {
 						return
 					}
 					tenant := ""
