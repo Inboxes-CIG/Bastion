@@ -26,12 +26,12 @@ HEADER_ALIASES = {
 
 HELP_EPILOG = """\
 Examples:
-  add_site --domain "example.com" \\
+  bastion_add_site --domain "example.com" \\
       --alias-domains "www.example.com,foo.example.com" \\
       --template "Default" --tenant "Default"
 
-  add_site --csv sites.csv --dry-run
-  add_site --csv sites.csv
+  bastion_add_site --csv sites.csv --dry-run
+  bastion_add_site --csv sites.csv
 
 CSV format (semicolon-separated, UTF-8):
   - The first non-empty line is a header row with the columns:
@@ -126,7 +126,7 @@ def run_psql(db_url, args, input_text=None):
     cmd = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-At", db_url] + args
     env = dict(os.environ)
     env.setdefault("PGCONNECT_TIMEOUT", "10")
-    env.setdefault("PGAPPNAME", "add_site")
+    env.setdefault("PGAPPNAME", "bastion_add_site")
     try:
         proc = subprocess.run(
             cmd,
@@ -457,7 +457,7 @@ def create_sites(db_url, specs):
         tenant_id = str(uuid.UUID(str(spec["tenant"]["id"])))
         template_id = str(uuid.UUID(str(spec["template"]["id"])))
         aliases_json = json.dumps(spec["aliases"], ensure_ascii=False)
-        details = f"Site \"{spec['domain']}\" über add_site angelegt"
+        details = f"Site \"{spec['domain']}\" über bastion_add_site angelegt"
         statements.append(
             "INSERT INTO sites (id, tenant_id, template_id, domain, extra_domains, enabled, "
             "upstream_allow_private, maintenance_enabled, maintenance_page, maintenance_retry_after, "
@@ -470,7 +470,7 @@ def create_sites(db_url, specs):
             "INSERT INTO audit_logs (tenant_id, user_email, action, resource, resource_id, method, path, "
             "status, ip, details, created_at, worker) VALUES ("
             f"{sql_quote(tenant_id)}::uuid, 'cli', 'create', 'sites', {sql_quote(site_id)}, "
-            f"'CLI', 'add_site', 200, '', {sql_quote(details)}, now(), 'cli');"
+            f"'CLI', 'bastion_add_site', 200, '', {sql_quote(details)}, now(), 'cli');"
         )
     statements.append("COMMIT;")
 
@@ -502,7 +502,7 @@ def print_result(spec, site_id, dry_run):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        prog="add_site",
+        prog="bastion_add_site",
         description="Create Bastion sites from the console (single site or CSV).",
         epilog=HELP_EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -562,7 +562,7 @@ def main(argv=None):
         return 0
     except AddSiteError as exc:
         for line in str(exc).splitlines():
-            print(f"add_site: {line}", file=sys.stderr)
+            print(f"bastion_add_site: {line}", file=sys.stderr)
         return 1
 
 

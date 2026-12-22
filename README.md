@@ -72,10 +72,10 @@ The installer sets up PostgreSQL, the `bastion` service user, `/etc/bastion/conf
 
 ## Create sites from the console
 
-The `add_site` helper creates proxied sites from the server console (on installed systems at `/usr/local/bin/add_site`, in the source tree as `./add_site`). It reads `/etc/bastion/config.yaml` (override with `BASTION_CONFIG` or `--config`) and writes directly to the Bastion database.
+The `bastion_add_site` helper creates proxied sites from the server console (on installed systems at `/usr/local/bin/bastion_add_site`, in the source tree as `./bastion_add_site`). It reads `/etc/bastion/config.yaml` (override with `BASTION_CONFIG` or `--config`) and writes directly to the Bastion database.
 
 ```sh
-add_site \
+bastion_add_site \
   --domain "example.com" \
   --alias-domains "www.example.com,foo.example.com" \
   --template "Default" \
@@ -91,8 +91,8 @@ example.org;;Default;Default
 ```
 
 ```sh
-add_site --csv sites.csv --dry-run   # validate only
-add_site --csv sites.csv             # all-or-nothing transaction
+bastion_add_site --csv sites.csv --dry-run   # validate only
+bastion_add_site --csv sites.csv             # all-or-nothing transaction
 ```
 
 Notes:
