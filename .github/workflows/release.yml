@@ -42,7 +42,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p pkg/systemd
-          cp bastion install.sh README.md LICENSE pkg/
+          cp bastion install.sh README.md LICENSE add_site pkg/
           cp systemd/bastion.service pkg/systemd/
           tar -czf "bastion_linux_${{ matrix.goarch }}.tar.gz" -C pkg .
       - uses: actions/upload-artifact@v4

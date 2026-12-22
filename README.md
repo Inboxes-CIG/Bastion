@@ -70,6 +70,37 @@ sudo ./install.sh
 
 The installer sets up PostgreSQL, the `bastion` service user, `/etc/bastion/config.yaml`, the systemd unit, CrowdSec and the GeoIP update cron job.
 
+## Create sites from the console
+
+The `add_site` helper creates proxied sites from the server console (on installed systems at `/usr/local/bin/add_site`, in the source tree as `./add_site`). It reads `/etc/bastion/config.yaml` (override with `BASTION_CONFIG` or `--config`) and writes directly to the Bastion database.
+
+```sh
+add_site \
+  --domain "example.com" \
+  --alias-domains "www.example.com,foo.example.com" \
+  --template "Default" \
+  --tenant "Default"
+```
+
+For bulk imports, pass a semicolon-separated CSV file with a header row (`alias-domains` is optional and uses comma-separated FQDNs):
+
+```csv
+domain;alias-domains;template;tenant
+example.com;www.example.com,foo.example.com;Default;Default
+example.org;;Default;Default
+```
+
+```sh
+add_site --csv sites.csv --dry-run   # validate only
+add_site --csv sites.csv             # all-or-nothing transaction
+```
+
+Notes:
+
+- Domains are normalized to lowercase; duplicates within the input and conflicts with existing site domains/aliases are rejected.
+- New sites inherit their settings from the selected template. No TLS certificate is issued automatically; configure the certificate in the GUI afterwards.
+- CSV imports roll back completely if any row fails. Creation is recorded in the audit log with `user_email=cli`.
+
 ## Upgrade
 
 Re-run the installer. It replaces the binary and keeps `/etc/bastion`, `/var/lib/bastion` and the existing database:

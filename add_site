@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""Create Bastion sites from the console (single site or semicolon-separated CSV)."""
+
+import argparse
+import csv
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import uuid
+
+DEFAULT_CONFIG = "/etc/bastion/config.yaml"
+LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+HEADER_ALIASES = {
+    "domain": "domain",
+    "alias-domains": "aliases",
+    "aliases": "aliases",
+    "alias": "aliases",
+    "template": "template",
+    "template-name": "template",
+    "tenant": "tenant",
+    "tenant-name": "tenant",
+}
+
+HELP_EPILOG = """\
+Examples:
+  add_site --domain "example.com" \\
+      --alias-domains "www.example.com,foo.example.com" \\
+      --template "Default" --tenant "Default"
+
+  add_site --csv sites.csv --dry-run
+  add_site --csv sites.csv
+
+CSV format (semicolon-separated, UTF-8):
+  - The first non-empty line is a header row with the columns:
+      domain;alias-domains;template;tenant
+    "alias-domains" is optional and may contain comma-separated FQDNs.
+  - Blank lines and lines starting with # are ignored.
+  - Example:
+      domain;alias-domains;template;tenant
+      example.com;www.example.com,foo.example.com;Default;Default
+      example.org;;Default;Default
+
+Notes:
+  - Domains are normalized to lowercase; a trailing dot is removed.
+  - Duplicate aliases are removed; aliases are also checked against existing
+    sites and against other rows in the same CSV import.
+  - New sites inherit their settings from the selected template.
+  - No TLS certificate is issued automatically; configure certificates in the
+    Bastion GUI after creating the site.
+  - A CSV import is applied all-or-nothing inside one transaction.
+"""
+
+
+class AddSiteError(Exception):
+    pass
+
+
+def clean_inline_yaml_value(value):
+    value = value.strip()
+    if not value:
+        return ""
+    if value[0] == '"':
+        end = 1
+        escaped = False
+        while end < len(value):
+            ch = value[end]
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                break
+            end += 1
+        if end >= len(value):
+            raise AddSiteError("unterminated double-quoted database.url in config")
+        try:
+            return json.loads(value[: end + 1])
+        except Exception:
+            return value[1:end]
+    if value[0] == "'":
+        end = 1
+        while end < len(value):
+            if value[end] == "'":
+                if end + 1 < len(value) and value[end + 1] == "'":
+                    end += 2
+                    continue
+                break
+            end += 1
+        if end >= len(value):
+            raise AddSiteError("unterminated single-quoted database.url in config")
+        return value[1:end].replace("''", "'")
+    return re.split(r"\s+#", value, 1)[0].strip()
+
+
+def read_db_url(config_path):
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except OSError as exc:
+        raise AddSiteError(f"cannot read config '{config_path}': {exc}")
+
+    in_database = False
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        if not in_database:
+            if re.match(r"^database:\s*(?:#.*)?$", line):
+                in_database = True
+            continue
+        if re.match(r"^\S", line) and not line.lstrip().startswith("#"):
+            break
+        match = re.match(r"^\s+url\s*:\s*(.*)$", line)
+        if match:
+            value = clean_inline_yaml_value(match.group(1))
+            if value:
+                return value
+            raise AddSiteError(f"database.url is empty in {config_path}")
+    raise AddSiteError(f"database.url not found in {config_path}")
+
+
+def run_psql(db_url, args, input_text=None):
+    if not shutil.which("psql"):
+        raise AddSiteError("psql not found in PATH (install postgresql-client)")
+    cmd = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-At", db_url] + args
+    env = dict(os.environ)
+    env.setdefault("PGCONNECT_TIMEOUT", "10")
+    env.setdefault("PGAPPNAME", "add_site")
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=input_text,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            env=env,
+        )
+    except OSError as exc:
+        raise AddSiteError(f"cannot run psql: {exc}")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise AddSiteError(detail or f"psql exited with status {proc.returncode}")
+    return proc.stdout
+
+
+def query_json(db_url, sql):
+    out = run_psql(db_url, ["-c", sql]).strip()
+    if not out:
+        return []
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError as exc:
+        raise AddSiteError(f"unexpected database response: {exc}")
+
+
+def normalize_domain(raw, field, context=""):
+    prefix = f"{context}: " if context else ""
+    original = (raw or "").strip()
+    if not original:
+        raise AddSiteError(f"{prefix}{field} is empty")
+    domain = original.lower()
+    if domain.endswith("."):
+        domain = domain[:-1]
+    if len(domain) > 253:
+        raise AddSiteError(f"{prefix}{field} '{original}' is too long")
+    if not domain or any(ch.isspace() for ch in domain):
+        raise AddSiteError(f"{prefix}{field} '{original}' is not a valid hostname")
+    if any(ch in domain for ch in "/*:@,;\"'\\"):
+        raise AddSiteError(f"{prefix}{field} '{original}' is not a valid hostname")
+    labels = domain.split(".")
+    if len(labels) < 2:
+        raise AddSiteError(
+            f"{prefix}{field} '{original}' must be a full domain name (FQDN with a dot)"
+        )
+    for label in labels:
+        if not label or not LABEL_RE.match(label):
+            raise AddSiteError(
+                f"{prefix}{field} '{original}' contains an invalid DNS label '{label}'"
+            )
+    return domain
+
+
+def parse_aliases(raw_values, primary, context=""):
+    aliases = []
+    seen = {primary}
+    for raw in raw_values:
+        for part in (raw or "").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            domain = normalize_domain(part, "alias domain", context)
+            if domain in seen:
+                continue
+            seen.add(domain)
+            aliases.append(domain)
+    return aliases
+
+
+def normalize_header_cell(cell):
+    return re.sub(r"[\s_]+", "-", (cell or "").strip().lower())
+
+
+def load_csv_rows(path):
+    try:
+        fh = open(path, "r", encoding="utf-8-sig", newline="")
+    except OSError as exc:
+        raise AddSiteError(f"cannot open CSV '{path}': {exc}")
+
+    rows = []
+    header_targets = None
+    header_line = None
+    with fh:
+        reader = csv.reader(fh, delimiter=";", skipinitialspace=True)
+        for row in reader:
+            line = reader.line_num
+            if not row or all(not cell.strip() for cell in row):
+                continue
+            if row[0].lstrip().startswith("#"):
+                continue
+            if header_targets is None:
+                header_line = line
+                header_targets = []
+                seen_targets = set()
+                for cell in row:
+                    key = normalize_header_cell(cell)
+                    target = HEADER_ALIASES.get(key)
+                    if target is None:
+                        header_targets.append(None)
+                        continue
+                    if target in seen_targets:
+                        raise AddSiteError(
+                            f"{path}:{line}: duplicate CSV column '{target}'"
+                        )
+                    seen_targets.add(target)
+                    header_targets.append(target)
+                missing = [
+                    name
+                    for name in ("domain", "template", "tenant")
+                    if name not in seen_targets
+                ]
+                if missing:
+                    raise AddSiteError(
+                        f"{path}:{line}: CSV header must contain domain;alias-domains;template;tenant "
+                        f"(missing: {', '.join(missing)})"
+                    )
+                continue
+
+            if len(row) < len(header_targets):
+                row = row + [""] * (len(header_targets) - len(row))
+            elif len(row) > len(header_targets):
+                raise AddSiteError(
+                    f"{path}:{line}: too many CSV columns ({len(row)} > {len(header_targets)})"
+                )
+            record = {}
+            for idx, target in enumerate(header_targets):
+                if target:
+                    record[target] = row[idx].strip()
+            rows.append(
+                {
+                    "line": line,
+                    "domain": record.get("domain", ""),
+                    "aliases": record.get("aliases", ""),
+                    "template": record.get("template", ""),
+                    "tenant": record.get("tenant", ""),
+                }
+            )
+
+    if header_targets is None:
+        raise AddSiteError(f"{path}: CSV file is empty (header row missing)")
+    if not rows:
+        raise AddSiteError(f"{path}: CSV file contains no site rows (only a header?)")
+    return rows
+
+
+def find_tenant(tenants, needle):
+    key = (needle or "").strip().lower()
+    if not key:
+        raise AddSiteError("tenant is required")
+    by_id = [t for t in tenants if str(t.get("id", "")).lower() == key]
+    if len(by_id) == 1:
+        return by_id[0]
+    by_slug = [t for t in tenants if (t.get("slug") or "").strip().lower() == key]
+    if len(by_slug) == 1:
+        return by_slug[0]
+    if len(by_slug) > 1:
+        raise AddSiteError(f"tenant '{needle}' is ambiguous")
+    by_name = [t for t in tenants if (t.get("name") or "").strip().lower() == key]
+    if len(by_name) == 1:
+        return by_name[0]
+    if len(by_name) > 1:
+        raise AddSiteError(f"tenant '{needle}' is ambiguous")
+    raise AddSiteError(f"tenant '{needle}' not found")
+
+
+def find_template(templates, tenant, needle):
+    key = (needle or "").strip().lower()
+    if not key:
+        raise AddSiteError("template is required")
+    candidates = [
+        t
+        for t in templates
+        if str(t.get("tenant_id", "")).lower() == str(tenant.get("id", "")).lower()
+    ]
+    by_id = [t for t in candidates if str(t.get("id", "")).lower() == key]
+    if len(by_id) == 1:
+        return by_id[0]
+    by_name = [t for t in candidates if (t.get("name") or "").strip().lower() == key]
+    if len(by_name) == 1:
+        return by_name[0]
+    if len(by_name) > 1:
+        raise AddSiteError(f"template '{needle}' is ambiguous in tenant '{tenant['name']}'")
+    available = sorted(
+        {(t.get("name") or "").strip() for t in candidates if (t.get("name") or "").strip()}
+    )
+    available_text = ", ".join(available) if available else "(none)"
+    raise AddSiteError(
+        f"template '{needle}' not found in tenant '{tenant['name']}' (available: {available_text})"
+    )
+
+
+def sql_quote(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def load_reference_data(db_url):
+    tenants = query_json(
+        db_url,
+        "SELECT coalesce(json_agg(json_build_object('id', id, 'name', name, 'slug', slug) ORDER BY created_at), '[]'::json) "
+        "FROM tenants WHERE deleted_at IS NULL;",
+    )
+    templates = query_json(
+        db_url,
+        "SELECT coalesce(json_agg(json_build_object('id', id, 'tenant_id', tenant_id, 'name', name) ORDER BY created_at), '[]'::json) "
+        "FROM site_templates;",
+    )
+    sites = query_json(
+        db_url,
+        "SELECT coalesce(json_agg(json_build_object('id', id, 'domain', domain, 'extra_domains', extra_domains) ORDER BY created_at), '[]'::json) "
+        "FROM sites WHERE deleted_at IS NULL;",
+    )
+    return tenants, templates, sites
+
+
+def build_specs(args, tenants, templates):
+    specs = []
+    errors = []
+    if args.csv:
+        try:
+            csv_rows = load_csv_rows(args.csv)
+        except AddSiteError as exc:
+            raise AddSiteError(str(exc))
+        for row in csv_rows:
+            context = f"{args.csv}:{row['line']}"
+            try:
+                domain = normalize_domain(row["domain"], "domain", context)
+                aliases = parse_aliases([row["aliases"]], domain, context)
+                specs.append(
+                    {
+                        "context": context,
+                        "domain": domain,
+                        "aliases": aliases,
+                        "template_name": row["template"],
+                        "tenant_name": row["tenant"],
+                    }
+                )
+            except AddSiteError as exc:
+                msg = str(exc)
+                if not msg.startswith(context + ":"):
+                    msg = f"{context}: {msg}"
+                errors.append(msg)
+        if errors:
+            raise AddSiteError("\n".join(errors))
+    else:
+        context = ""
+        domain = normalize_domain(args.domain, "domain")
+        alias_values = args.alias_domains or []
+        aliases = parse_aliases(alias_values, domain)
+        specs.append(
+            {
+                "context": "",
+                "domain": domain,
+                "aliases": aliases,
+                "template_name": args.template,
+                "tenant_name": args.tenant,
+            }
+        )
+
+    tenant_cache = {}
+    template_cache = {}
+    for spec in specs:
+        context = spec["context"]
+        prefix = f"{context}: " if context else ""
+        try:
+            tenant_key = spec["tenant_name"].strip().lower()
+            if tenant_key not in tenant_cache:
+                tenant_cache[tenant_key] = find_tenant(tenants, spec["tenant_name"])
+            tenant = tenant_cache[tenant_key]
+            tpl_key = (str(tenant["id"]).lower(), spec["template_name"].strip().lower())
+            if tpl_key not in template_cache:
+                template_cache[tpl_key] = find_template(
+                    templates, tenant, spec["template_name"]
+                )
+            template = template_cache[tpl_key]
+        except AddSiteError as exc:
+            errors.append(prefix + str(exc))
+            continue
+        spec["tenant"] = tenant
+        spec["template"] = template
+
+    if errors:
+        raise AddSiteError("\n".join(errors))
+    return specs
+
+
+def validate_conflicts(specs, existing_sites):
+    existing_domains = {}
+    for site in existing_sites:
+        owner = site.get("domain") or str(site.get("id", "?"))
+        names = [site.get("domain") or ""]
+        extra = site.get("extra_domains")
+        if isinstance(extra, list):
+            names.extend(extra)
+        for raw in names:
+            dom = (raw or "").strip().lower().rstrip(".")
+            if dom and dom not in existing_domains:
+                existing_domains[dom] = owner
+
+    batch_domains = {}
+    errors = []
+    for spec in specs:
+        context = spec["context"]
+        prefix = f"{context}: " if context else ""
+        all_names = [spec["domain"]] + list(spec["aliases"])
+        for dom in all_names:
+            if dom in existing_domains:
+                errors.append(
+                    f"{prefix}domain '{dom}' is already used by existing site "
+                    f"'{existing_domains[dom]}'"
+                )
+                continue
+            if dom in batch_domains:
+                errors.append(
+                    f"{prefix}domain '{dom}' is duplicated in this import "
+                    f"(already used in {batch_domains[dom]})"
+                )
+                continue
+            batch_domains[dom] = context or "this command"
+    if errors:
+        raise AddSiteError("\n".join(errors))
+
+
+def create_sites(db_url, specs):
+    ids = [str(uuid.uuid4()) for _ in specs]
+    statements = ["BEGIN;"]
+    for spec, site_id in zip(specs, ids):
+        tenant_id = str(uuid.UUID(str(spec["tenant"]["id"])))
+        template_id = str(uuid.UUID(str(spec["template"]["id"])))
+        aliases_json = json.dumps(spec["aliases"], ensure_ascii=False)
+        details = f"Site \"{spec['domain']}\" über add_site angelegt"
+        statements.append(
+            "INSERT INTO sites (id, tenant_id, template_id, domain, extra_domains, enabled, "
+            "upstream_allow_private, maintenance_enabled, maintenance_page, maintenance_retry_after, "
+            "methods_mode, bot_mode, custom_bots_mode, waf_engine, created_at, updated_at) VALUES ("
+            f"{sql_quote(site_id)}::uuid, {sql_quote(tenant_id)}::uuid, {sql_quote(template_id)}::uuid, "
+            f"{sql_quote(spec['domain'])}, {sql_quote(aliases_json)}::jsonb, true, false, false, '', 3600, "
+            "'inherit', 'inherit', 'inherit', 'inherit', now(), now()) RETURNING id, domain;"
+        )
+        statements.append(
+            "INSERT INTO audit_logs (tenant_id, user_email, action, resource, resource_id, method, path, "
+            "status, ip, details, created_at, worker) VALUES ("
+            f"{sql_quote(tenant_id)}::uuid, 'cli', 'create', 'sites', {sql_quote(site_id)}, "
+            f"'CLI', 'add_site', 200, '', {sql_quote(details)}, now(), 'cli');"
+        )
+    statements.append("COMMIT;")
+
+    out = run_psql(db_url, [], input_text="\n".join(statements) + "\n")
+    inserted = {}
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("|", 1)
+        if len(parts) == 2:
+            inserted[parts[0]] = parts[1]
+    for site_id in ids:
+        if site_id not in inserted:
+            raise AddSiteError(
+                "database did not return the inserted site row; check sites table manually"
+            )
+    return ids
+
+
+def print_result(spec, site_id, dry_run):
+    verb = "would create" if dry_run else "created"
+    aliases = ",".join(spec["aliases"]) if spec["aliases"] else "-"
+    id_part = "" if dry_run else f"site_id={site_id} "
+    print(
+        f"{verb} {id_part}domain={spec['domain']} aliases={aliases} "
+        f"template={spec['template']['name']} tenant={spec['tenant']['name']}"
+    )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        prog="add_site",
+        description="Create Bastion sites from the console (single site or CSV).",
+        epilog=HELP_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--domain", help="primary FQDN of the site")
+    parser.add_argument(
+        "--alias-domains",
+        action="append",
+        default=[],
+        metavar="FQDN[,FQDN...]",
+        help="comma-separated alias FQDNs (option may be repeated)",
+    )
+    parser.add_argument("--template", help="template name (case-insensitive)")
+    parser.add_argument("--tenant", help="tenant name or slug (case-insensitive)")
+    parser.add_argument("--csv", metavar="FILE", help="import sites from semicolon-separated CSV")
+    parser.add_argument(
+        "--config",
+        default=os.environ.get("BASTION_CONFIG") or DEFAULT_CONFIG,
+        metavar="FILE",
+        help="Bastion config.yaml (default: $BASTION_CONFIG or /etc/bastion/config.yaml)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="validate and print what would be created without writing to the database",
+    )
+    args = parser.parse_args(argv)
+
+    if args.csv:
+        if args.domain or args.alias_domains or args.template or args.tenant:
+            parser.error("--csv cannot be combined with --domain/--alias-domains/--template/--tenant")
+    else:
+        if not args.domain and not args.template and not args.tenant:
+            parser.print_help(sys.stderr)
+            return 2
+        if not args.domain:
+            parser.error("--domain is required (or use --csv)")
+        if not args.template:
+            parser.error("--template is required (or use --csv)")
+        if not args.tenant:
+            parser.error("--tenant is required (or use --csv)")
+
+    try:
+        db_url = read_db_url(args.config)
+        tenants, templates, existing_sites = load_reference_data(db_url)
+        specs = build_specs(args, tenants, templates)
+        validate_conflicts(specs, existing_sites)
+        if args.dry_run:
+            for spec in specs:
+                print_result(spec, None, True)
+            return 0
+        ids = create_sites(db_url, specs)
+        for spec, site_id in zip(specs, ids):
+            print_result(spec, site_id, False)
+        if len(specs) > 1:
+            print(f"summary: created={len(specs)}")
+        return 0
+    except AddSiteError as exc:
+        for line in str(exc).splitlines():
+            print(f"add_site: {line}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

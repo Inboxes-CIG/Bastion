@@ -322,6 +322,11 @@ else
   exit 1
 fi
 
+if [ -f "$SRC_DIR/add_site" ]; then
+  install -m 755 "$SRC_DIR/add_site" /usr/local/bin/add_site
+  echo "CLI helper installed: /usr/local/bin/add_site"
+fi
+
 # --- CrowdSec LAPI must not occupy Bastion's API port 8080 ---
 CROWDSEC_KEY=""
 if ! command -v cscli >/dev/null 2>&1; then
