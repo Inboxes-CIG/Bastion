@@ -95,6 +95,7 @@ sudo ./install.sh
 - Creates the `bastion` system user and `/opt/bastion`, `/etc/bastion`, `/var/lib/bastion`
 - Generates `/etc/bastion/config.yaml` and `/etc/bastion/.secrets.env` (first run only)
 - Installs and enables `bastion.service`
+- Installs the console helper `/usr/local/bin/bastion_add_site` (when present in the release package)
 - Moves the CrowdSec LAPI to `127.0.0.1:8081`, restarts CrowdSec and verifies that port **8080** is free for Bastion
 - Creates the `bastion-bouncer`
 - Installs `cron`, `/usr/local/bin/bastion-geoip-update.sh` and a monthly cron job (`0 3 1 * *`); the job is also created on systems without an existing crontab

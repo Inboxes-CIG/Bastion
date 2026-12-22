@@ -101,6 +101,59 @@ Jedes Feld ist ein Zeiger (`*bool`, `*int`, `*string`):
 
 Bastion vergleicht den `Host`-Header (ohne Port) case-insensitiv mit `domain` und allen `extra_domains`. Kein Treffer → `502 Bad Gateway` mit `block_reason=unknown_site`.
 
+## Sites per Kommandozeile anlegen (`bastion_add_site`)
+
+Auf installierten Systemen liegt der Console-Helfer unter `/usr/local/bin/bastion_add_site` (im Quellbaum `./bastion_add_site`). Er legt Sites direkt über die Datenbank an, ohne GUI-/API-Login, und benötigt `python3` sowie `psql`. Konfiguration und DB-Zugang kommen aus `/etc/bastion/config.yaml` (`BASTION_CONFIG` oder `--config` überschreibbar).
+
+### Einzelne Site
+
+```bash
+bastion_add_site \
+  --domain "example.com" \
+  --alias-domains "www.example.com,foo.example.com" \
+  --template "Default" \
+  --tenant "Default"
+```
+
+| Option | Bedeutung |
+|---|---|
+| `--domain <FQDN>` | Primäre Domain (Pflicht); wird kleingeschrieben, ein abschließender Punkt entfernt und validiert |
+| `--alias-domains <FQDN,FQDN,...>` | Optionale Alias-Domains, komma-getrennt; mehrfach angebbar; Duplikate werden entfernt |
+| `--template <NAME>` | Template-Name innerhalb des Tenants (Groß-/Kleinschreibung egal, Pflicht) |
+| `--tenant <NAME>` | Tenant-Name oder Slug (Groß-/Kleinschreibung egal, Pflicht) |
+| `--csv <DATEI>` | Statt Einzelwerten: Import aus einer Semikolon-getrennten CSV-Datei |
+| `--config <DATEI>` | Alternative `config.yaml` (Default: `$BASTION_CONFIG` bzw. `/etc/bastion/config.yaml`) |
+| `--dry-run` | Alles validieren und Ausgabe zeigen, ohne in die Datenbank zu schreiben |
+
+### CSV-Import
+
+Die CSV-Datei ist UTF-8 (BOM erlaubt), **semikolon-getrennt** und hat eine Kopfzeile. `alias-domains` ist optional und enthält komma-getrennte FQDNs. Leerzeilen und Zeilen, die mit `#` beginnen, werden ignoriert.
+
+```csv
+domain;alias-domains;template;tenant
+example.com;www.example.com,foo.example.com;Default;Default
+example.org;;Default;Default
+```
+
+```bash
+bastion_add_site --csv sites.csv --dry-run   # nur prüfen
+bastion_add_site --csv sites.csv             # anlegen
+```
+
+- Ein CSV-Import läuft in **einer Transaktion** (all-or-nothing): schlägt eine Zeile fehl, wird nichts angelegt.
+- Fehlermeldungen nennen Datei und Zeilennummer.
+- `--csv` kann nicht mit `--domain`/`--alias-domains`/`--template`/`--tenant` kombiniert werden.
+
+### Verhalten und Prüfungen
+
+- Domains werden normalisiert (Kleinschreibung, abschließender Punkt entfernt) und als FQDN validiert; Wildcards sind nicht erlaubt.
+- `--tenant` wird über ID, Slug oder Name aufgelöst, `--template` über ID oder Name innerhalb dieses Tenants.
+- Primäre und Alias-Domains werden gegen bestehende Sites (inkl. deren Aliase) sowie untereinander in derselben CSV geprüft; Konflikte brechen mit Hinweis auf die bestehende Site ab.
+- Die neue Site ist aktiv (`enabled=true`) und erbt alle Einstellungen vom Template (`template_id`); die übrigen Override-Felder bleiben leer.
+- **Kein TLS-Zertifikat:** Die Ausstellung/Zuordnung erfolgt anschließend über die GUI (Site → TLS & Zertifikat bzw. ACME).
+- Jede angelegte Site schreibt einen Eintrag ins Audit-Log (`action=create`, `resource=sites`, `user_email=cli`, `method=CLI`, `path=bastion_add_site`).
+- Ausgabe pro Site: `created site_id=<uuid> domain=<domain> aliases=<...> template=<...> tenant=<...>`; Exit-Code `0` bei Erfolg, `1` bei Fehlern, `2` bei ungültiger Syntax.
+
 ## Upstream
 
 - `upstream_url` muss ein vollständiges `http://`- oder `https://`-Ziel sein.
