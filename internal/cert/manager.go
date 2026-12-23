@@ -229,7 +229,7 @@ func (m *Manager) DeleteByID(id uuid.UUID) error {
 	if err := m.DB.Delete(&db.Certificate{}, "id = ?", id).Error; err != nil {
 		return err
 	}
-	m.removeCertFiles(id)
+	m.removeCertFiles(&cert)
 	return nil
 }
 

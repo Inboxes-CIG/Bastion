@@ -142,8 +142,41 @@ func TestExportCertFilesMirror(t *testing.T) {
 	if _, err := os.Stat(csrPath); !os.IsNotExist(err) {
 		t.Fatalf("csr.pem should be removed, stat err = %v", err)
 	}
-	m.removeCertFiles(id)
+	m.removeCertFiles(c)
 	if _, err := os.Stat(filepath.Join(dir, "manual", id.String())); !os.IsNotExist(err) {
 		t.Fatalf("certificate dir should be removed, stat err = %v", err)
+	}
+}
+
+func TestExportIssuedCertFilesMirror(t *testing.T) {
+	certPEM, keyPEM := testPair(t)
+	dir := t.TempDir()
+	m := &Manager{dir: dir}
+	id := uuid.New()
+	c := &db.Certificate{
+		ID:        id,
+		Domain:    "example.test",
+		Issuer:    "Let's Encrypt",
+		Source:    SourceLetsEncrypt,
+		CertPEM:   certPEM,
+		KeyPEM:    keyPEM,
+		CreatedAt: time.Now(),
+	}
+	if err := m.exportCertFiles(c, certPEM, keyPEM, ""); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(dir, "issued", id.String())
+	if b, err := os.ReadFile(filepath.Join(base, "cert.pem")); err != nil || string(b) != certPEM {
+		t.Fatalf("issued cert.pem mismatch: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(base, "key.pem")); err != nil || string(b) != keyPEM {
+		t.Fatalf("issued key.pem mismatch: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "manual", id.String())); !os.IsNotExist(err) {
+		t.Fatalf("issued cert must not be under manual/, stat err = %v", err)
+	}
+	m.removeCertFiles(c)
+	if _, err := os.Stat(base); !os.IsNotExist(err) {
+		t.Fatalf("issued cert dir should be removed, stat err = %v", err)
 	}
 }

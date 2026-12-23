@@ -89,10 +89,14 @@ Certificates in `certificates` are reloaded by every worker within 60 seconds.
   (`certificates`): `cert_pem`, `key_pem`, optionally `csr_pem`. Metadata
   (`issuer`, `not_before`, `not_after`, `source`) are columns. The database is
   the authoritative source.
-- Additionally, certificates are mirrored from the database to the filesystem
-  on startup, on the periodic reload and after changes:
-  `/var/lib/bastion/certs/manual/<uuid>/` with `cert.pem`, `key.pem`, optional
-  `csr.pem` and `meta.json`. The directory is removed on deletion.
+- Additionally, **all** certificates are mirrored from the database to the
+  filesystem on startup, on the periodic reload and after changes:
+  - manual and self-signed certificates under
+    `/var/lib/bastion/certs/manual/<uuid>/`
+  - Let's Encrypt and ACME certificates under
+    `/var/lib/bastion/certs/issued/<uuid>/`
+  - each with `cert.pem`, `key.pem`, optional `csr.pem` and `meta.json`.
+    The directory is removed on deletion.
 - In the view **Certificates → Edit**, certificate, private key and CSR are
   shown for manual certificates; for self-signed certificates the certificate
   and key are displayed read-only.

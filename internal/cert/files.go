@@ -32,13 +32,15 @@ func (m *Manager) manualDir(id uuid.UUID) string {
 	return filepath.Join(m.dir, "manual", id.String())
 }
 
-func (m *Manager) certPaths(id uuid.UUID) (string, string) {
-	dir := m.manualDir(id)
-	return filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+func (m *Manager) issuedDir(id uuid.UUID) string {
+	return filepath.Join(m.dir, "issued", id.String())
 }
 
-func (m *Manager) csrPath(id uuid.UUID) string {
-	return filepath.Join(m.manualDir(id), "csr.pem")
+func (m *Manager) mirrorDir(cert *db.Certificate) string {
+	if cert != nil && (cert.Source == SourceLetsEncrypt || cert.Source == SourceACME) {
+		return m.issuedDir(cert.ID)
+	}
+	return m.manualDir(cert.ID)
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
@@ -74,9 +76,10 @@ func tenantIDString(id uuid.UUID) string {
 	return id.String()
 }
 
-// exportCertFiles mirrors a DB-backed manual/self-signed certificate to the
-// per-ID directory under certs/manual/<uuid>/ (cert.pem, key.pem, optional
-// csr.pem and meta.json). The database remains the source of truth.
+// exportCertFiles mirrors a DB-backed certificate to the per-ID directory:
+// manual/self-signed under certs/manual/<uuid>/ and ACME/Let's Encrypt under
+// certs/issued/<uuid>/ (cert.pem, key.pem, optional csr.pem and meta.json).
+// The database remains the source of truth.
 func (m *Manager) exportCertFiles(cert *db.Certificate, certPEM, keyPEM, csrPEM string) error {
 	if cert == nil || cert.ID == uuid.Nil {
 		return fmt.Errorf("certificate id missing")
@@ -84,21 +87,22 @@ func (m *Manager) exportCertFiles(cert *db.Certificate, certPEM, keyPEM, csrPEM 
 	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
 		return fmt.Errorf("invalid cert/key: %w", err)
 	}
-	dir := m.manualDir(cert.ID)
+	dir := m.mirrorDir(cert)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	if err := os.Chmod(dir, 0o750); err != nil {
 		return err
 	}
-	certPath, keyPath := m.certPaths(cert.ID)
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
 	if err := writeFileIfChanged(certPath, []byte(certPEM), 0o644); err != nil {
 		return err
 	}
 	if err := writeFileIfChanged(keyPath, []byte(keyPEM), 0o600); err != nil {
 		return err
 	}
-	csrPath := m.csrPath(cert.ID)
+	csrPath := filepath.Join(dir, "csr.pem")
 	if strings.TrimSpace(csrPEM) == "" {
 		if err := os.Remove(csrPath); err != nil && !os.IsNotExist(err) {
 			return err
@@ -132,11 +136,11 @@ func (m *Manager) exportCertFiles(cert *db.Certificate, certPEM, keyPEM, csrPEM 
 	return writeFileIfChanged(filepath.Join(dir, "meta.json"), append(b, '\n'), 0o640)
 }
 
-func (m *Manager) removeCertFiles(id uuid.UUID) {
-	if id == uuid.Nil || strings.TrimSpace(m.dir) == "" {
+func (m *Manager) removeCertFiles(cert *db.Certificate) {
+	if cert == nil || cert.ID == uuid.Nil || strings.TrimSpace(m.dir) == "" {
 		return
 	}
-	dir := m.manualDir(id)
+	dir := m.mirrorDir(cert)
 	if err := os.RemoveAll(dir); err != nil {
 		log.Printf("cert: remove files %s: %v", dir, err)
 	}
@@ -145,7 +149,9 @@ func (m *Manager) removeCertFiles(id uuid.UUID) {
 func (m *Manager) syncCertFiles(certs []db.Certificate) {
 	for i := range certs {
 		c := &certs[i]
-		if c.Source != "manual" && c.Source != "selfsigned" {
+		switch c.Source {
+		case "manual", "selfsigned", SourceLetsEncrypt, SourceACME:
+		default:
 			continue
 		}
 		certPEM, keyPEM, err := m.readCertPEM(c)

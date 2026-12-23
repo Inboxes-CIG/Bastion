@@ -89,10 +89,14 @@ Zertifikate in `certificates` werden von allen Workern innerhalb von 60 Sekunden
   (`certificates`): `cert_pem`, `key_pem`, optional `csr_pem`. Metadaten
   (`issuer`, `not_before`, `not_after`, `source`) sind Spalten. Die Datenbank ist
   die maßgebliche Quelle.
-- Zusätzlich werden die Zertifikate beim Start (und beim regelmäßigen Reload
-  bzw. nach Änderungen) aus der Datenbank ins Dateisystem gespiegelt:
-  `/var/lib/bastion/certs/manual/<uuid>/` mit `cert.pem`, `key.pem`, optional
-  `csr.pem` und `meta.json`. Beim Löschen wird das Verzeichnis entfernt.
+- Zusätzlich werden **alle** Zertifikate beim Start (und beim regelmäßigen
+  Reload bzw. nach Änderungen) aus der Datenbank ins Dateisystem gespiegelt:
+  - manuelle und selbstsignierte Zertifikate unter
+    `/var/lib/bastion/certs/manual/<uuid>/`
+  - Let's-Encrypt- und ACME-Zertifikate unter
+    `/var/lib/bastion/certs/issued/<uuid>/`
+  - jeweils mit `cert.pem`, `key.pem`, optional `csr.pem` und `meta.json`.
+    Beim Löschen wird das Verzeichnis entfernt.
 - In der Ansicht **Zertifikate → Bearbeiten** werden Zertifikat, privater
   Schlüssel und CSR für manuelle Zertifikate angezeigt; bei selbstsignierten
   Zertifikaten sind Zertifikat und Schlüssel schreibgeschützt sichtbar.
