@@ -185,6 +185,7 @@ Upstream targets are checked both on save and at request time to prevent server-
 ## HTTP/2 and HTTP/3
 
 - **HTTP/2** is configurable per site/template via `http2_enabled` (default: on). Negotiation happens during the TLS handshake via ALPN; changes apply to **new** connections (SNI cache max. 10 s). When off, HTTP/1.1 is negotiated.
+- **Without a certificate for the host** (exact domain or matching wildcard in the SNI cache), **neither HTTP/2 nor HTTP/3** is offered: ALPN negotiates HTTP/1.1 only, HTTP/3 handshakes are rejected and `Alt-Svc` is not sent. This affects e.g. per-domain groups set to “No certificate”.
 - **HTTP/3** is advertised when `http3_enabled` (location/site/template) or global `server.http3` is enabled:
 
 ```

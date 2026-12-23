@@ -185,6 +185,7 @@ Upstream-Ziele werden beim Speichern **und** beim Request geprüft, um Server-si
 ## HTTP/2 und HTTP/3
 
 - **HTTP/2** ist pro Site/Template über `http2_enabled` steuerbar (Default: an). Die Aushandlung erfolgt beim TLS-Handshake per ALPN; Änderungen greifen für **neue** Verbindungen (SNI-Cache max. 10 s). Bei `off` wird HTTP/1.1 ausgehandelt.
+- **Ohne Zertifikat für den Host** (exakte Domain oder passende Wildcard im SNI-Cache) werden **weder HTTP/2 noch HTTP/3** angeboten: ALPN handelt nur HTTP/1.1 aus, HTTP/3-Handshakes werden abgelehnt und `Alt-Svc` wird nicht gesendet. Das betrifft z. B. Domain-Gruppen mit „Kein Zertifikat“ im Einzelzertifikat-Modus.
 - **HTTP/3** wird beworben, wenn `http3_enabled` (Location/Site/Template) oder global `server.http3` aktiv ist:
 
 ```

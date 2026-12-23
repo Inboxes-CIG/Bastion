@@ -1185,7 +1185,8 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Advertise HTTP/3 for this site (Alt-Svc); clients upgrade on next request.
-	if s.HTTP3Enabled && r.TLS != nil {
+	// Hosts without a certificate cannot use HTTP/3 (see h3TLSConfigForClient).
+	if s.HTTP3Enabled && r.TLS != nil && s.hasCertificateForHost(r.Host) {
 		h3 := false
 		if loc.HTTP3Enabled != nil {
 			h3 = *loc.HTTP3Enabled
@@ -1567,6 +1568,34 @@ func (s *Server) redirectToHTTPS(site *db.Site, tmpl *db.SiteTemplate, host stri
 	return s.forceHTTPS(site, tmpl) && s.hasCertificateForHost(host)
 }
 
+// tlsConfigForClient enforces the per-site HTTP/2 setting and disables
+// HTTP/2 (ALPN) when no certificate exists for the SNI host.
+func (s *Server) tlsConfigForClient(hello *tls.ClientHelloInfo, base *tls.Config) (*tls.Config, error) {
+	if err := s.checkTLSClient(hello); err != nil {
+		return nil, err
+	}
+	if !s.hasCertificateForHost(hello.ServerName) ||
+		(hello.ServerName != "" && !s.isAdminHost(hello.ServerName) && !s.http2EnabledForHost(hello.ServerName)) {
+		cfg := base.Clone()
+		cfg.GetConfigForClient = nil
+		cfg.NextProtos = []string{"http/1.1"}
+		return cfg, nil
+	}
+	return nil, nil
+}
+
+// h3TLSConfigForClient rejects HTTP/3 (QUIC) handshakes for hosts without a
+// certificate; clients then use TCP (HTTP/1.1 or HTTP/2).
+func (s *Server) h3TLSConfigForClient(hello *tls.ClientHelloInfo) error {
+	if err := s.checkTLSClient(hello); err != nil {
+		return err
+	}
+	if !s.hasCertificateForHost(hello.ServerName) {
+		return fmt.Errorf("no certificate for %q", hello.ServerName)
+	}
+	return nil
+}
+
 func (s *Server) Start() error {
 	httpHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
@@ -1607,17 +1636,7 @@ func (s *Server) Start() error {
 		NextProtos:     []string{"h2", "http/1.1"},
 	}
 	tlsCfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-		if err := s.checkTLSClient(hello); err != nil {
-			return nil, err
-		}
-		// Per-site HTTP/2 switch: negotiate HTTP/1.1 when disabled.
-		if hello.ServerName != "" && !s.isAdminHost(hello.ServerName) && !s.http2EnabledForHost(hello.ServerName) {
-			cfg := tlsCfg.Clone()
-			cfg.GetConfigForClient = nil
-			cfg.NextProtos = []string{"http/1.1"}
-			return cfg, nil
-		}
-		return nil, nil
+		return s.tlsConfigForClient(hello, tlsCfg)
 	}
 	httpsSrv := &http.Server{
 		Addr:              s.HTTPSAddr,
@@ -1631,7 +1650,7 @@ func (s *Server) Start() error {
 		h3TLS := tlsCfg.Clone()
 		h3TLS.NextProtos = []string{"h3"}
 		h3TLS.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-			return nil, s.checkTLSClient(hello)
+			return nil, s.h3TLSConfigForClient(hello)
 		}
 		h3Srv := &http3.Server{
 			Addr:      s.HTTPSAddr,
