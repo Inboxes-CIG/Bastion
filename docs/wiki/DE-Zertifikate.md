@@ -85,18 +85,24 @@ Zertifikate in `certificates` werden von allen Workern innerhalb von 60 Sekunden
 
 ## Speicherung
 
-- Manuelle und selbstsignierte Zertifikate liegen **vollständig in PostgreSQL**
+- Manuelle und selbstsignierte Zertifikate liegen **in PostgreSQL**
   (`certificates`): `cert_pem`, `key_pem`, optional `csr_pem`. Metadaten
-  (`issuer`, `not_before`, `not_after`, `source`) sind Spalten.
-- Es gibt kein `certs/manual/<uuid>/` mehr für neue Zertifikate. Beim ersten
-  Start von 1.3.1 werden bestehende Dateien einmalig in die Datenbank gelesen
-  und die Verzeichnisse entfernt.
+  (`issuer`, `not_before`, `not_after`, `source`) sind Spalten. Die Datenbank ist
+  die maßgebliche Quelle.
+- Zusätzlich werden die Zertifikate beim Start (und beim regelmäßigen Reload
+  bzw. nach Änderungen) aus der Datenbank ins Dateisystem gespiegelt:
+  `/var/lib/bastion/certs/manual/<uuid>/` mit `cert.pem`, `key.pem`, optional
+  `csr.pem` und `meta.json`. Beim Löschen wird das Verzeichnis entfernt.
+- In der Ansicht **Zertifikate → Bearbeiten** werden Zertifikat, privater
+  Schlüssel und CSR für manuelle Zertifikate angezeigt; bei selbstsignierten
+  Zertifikaten sind Zertifikat und Schlüssel schreibgeschützt sichtbar.
 - Let's-Encrypt-Zertifikate und der ACME-Status liegen in der Datenbank:
   Zertifikate in `certificates`, ACME-Konto und Challenge-Tokens in
   `acme_objects`. Die alten Dateien unter `/var/lib/bastion/certs/acme` werden
   beim ersten Start einmalig importiert.
 - Vorteil: Jeder Worker kann Zertifikate ausstellen/erneuern und jede
-  HTTP-01-Challenge beantworten; ein gemeinsames Dateisystem ist nicht nötig.
+  HTTP-01-Challenge beantworten; ein gemeinsames Dateisystem ist nicht nötig,
+  die Dateispiegel dienen als zusätzliche lokale Ablage.
 
 ## Ablauf-Benachrichtigungen
 

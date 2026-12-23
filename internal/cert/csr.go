@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 
@@ -81,8 +82,16 @@ func (m *Manager) SetCSR(cert *db.Certificate, csrPEM string) error {
 	}
 	cert.CSRPEM = strings.TrimSpace(csrPEM)
 	cert.CSRPath = ""
-	return m.DB.Model(cert).Updates(map[string]interface{}{
+	if err := m.DB.Model(cert).Updates(map[string]interface{}{
 		"csr_pem":  cert.CSRPEM,
 		"csr_path": "",
-	}).Error
+	}).Error; err != nil {
+		return err
+	}
+	if certPEM, keyPEM, err := m.readCertPEM(cert); err == nil {
+		if err := m.exportCertFiles(cert, certPEM, keyPEM, cert.CSRPEM); err != nil {
+			log.Printf("cert: export %s (%s): %v", cert.Domain, cert.ID, err)
+		}
+	}
+	return nil
 }

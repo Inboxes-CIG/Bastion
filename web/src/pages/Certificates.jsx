@@ -17,6 +17,8 @@ export default function Certificates() {
   const [openSelf, setOpenSelf] = useState(false)
   const [selfForm, setSelfForm] = useState({ domains:'', validity_days:365, key_type:'ec256', tenant_id:'' })
   const [editing, setEditing] = useState(null)
+  const [editLoading, setEditLoading] = useState(false)
+  const [editOriginal, setEditOriginal] = useState({ cert_pem:'', key_pem:'', csr_pem:'' })
   const [editForm, setEditForm] = useState({ domain:'', tenant_id:'', auto_renew:false, cert_pem:'', key_pem:'', csr_pem:'' })
   const [msg, setMsg] = useState('')
   const [notice, setNotice] = useState('')
@@ -54,14 +56,29 @@ export default function Certificates() {
     catch(e) { setMsg(e.message) }
   }
   const del = async (id) => { if (!confirm(t('Zertifikat löschen?'))) return; await api('/certificates/'+id, { method:'DELETE' }); load() }
-  const openEdit = (c) => {
+  const openEdit = async (c) => {
     setMsg('')
     setEditing(c)
+    setEditLoading(true)
+    setEditOriginal({ cert_pem: '', key_pem: '', csr_pem: '' })
     setEditForm({ domain: c.domain, tenant_id: c.tenant_id, auto_renew: !!c.auto_renew, cert_pem: '', key_pem: '', csr_pem: '' })
+    try {
+      const d = await api('/certificates/'+c.id)
+      const full = { ...c, ...(d.data || {}) }
+      const certPem = full.cert_pem || ''
+      const keyPem = full.key_pem || ''
+      const csrPem = full.csr_pem || ''
+      setEditing(full)
+      setEditForm({ domain: full.domain, tenant_id: full.tenant_id, auto_renew: !!full.auto_renew, cert_pem: certPem, key_pem: keyPem, csr_pem: csrPem })
+      setEditOriginal({ cert_pem: certPem, key_pem: keyPem, csr_pem: csrPem })
+    } catch (e) { setMsg(e.message) } finally { setEditLoading(false) }
   }
   const saveEdit = async () => {
     try {
-      if (!!editForm.cert_pem !== !!editForm.key_pem) {
+      const certChanged = editForm.cert_pem.trim() !== editOriginal.cert_pem.trim()
+      const keyChanged = editForm.key_pem.trim() !== editOriginal.key_pem.trim()
+      const pairChanged = editing?.source === 'manual' && (certChanged || keyChanged)
+      if (pairChanged && (!editForm.cert_pem.trim() || !editForm.key_pem.trim())) {
         setMsg(t('Zertifikat und Schlüssel müssen gemeinsam angegeben werden.'))
         return
       }
@@ -70,11 +87,13 @@ export default function Certificates() {
         tenant_id: isSuper ? editForm.tenant_id : myTenantId,
         auto_renew: editing?.source === 'letsencrypt' ? true : editForm.auto_renew,
       }
-      if (editForm.cert_pem && editForm.key_pem) {
+      if (pairChanged) {
         body.cert_pem = editForm.cert_pem
         body.key_pem = editForm.key_pem
       }
-      if (editForm.csr_pem.trim()) body.csr_pem = editForm.csr_pem
+      if (editing?.source === 'manual' && editForm.csr_pem.trim() !== editOriginal.csr_pem.trim()) {
+        body.csr_pem = editForm.csr_pem
+      }
       await api('/certificates/'+editing.id, { method: 'PUT', body: JSON.stringify(body) })
       setEditing(null)
       load()
@@ -356,7 +375,10 @@ export default function Certificates() {
       </Modal>
 
       <Modal open={!!editing} onClose={()=>setEditing(null)} title={t('Zertifikat bearbeiten')}
-        footer={<><Button variant="secondary" onClick={()=>setEditing(null)}>{t('Abbrechen')}</Button><Button onClick={saveEdit}>{t('Speichern')}</Button></>}>
+        footer={<><Button variant="secondary" onClick={()=>setEditing(null)}>{t('Abbrechen')}</Button><Button onClick={saveEdit} disabled={editLoading}>{t('Speichern')}</Button></>}>
+        {editLoading ? (
+          <div className="py-8 flex justify-center"><Spinner /></div>
+        ) : (
         <div className="space-y-4">
           <Field label={t('Domain')} hint={isACMECert(editing) ? t('Bei ACME-Zertifikaten ist die Domain durch das Zertifikat vorgegeben.') : undefined}>
             <Input value={editForm.domain} onChange={e=>setEditForm({...editForm,domain:e.target.value})} disabled={isACMECert(editing)} />
@@ -375,21 +397,28 @@ export default function Certificates() {
           ) : (
             <Toggle checked={!!editForm.auto_renew} onChange={v=>setEditForm({...editForm,auto_renew:v})} label={t('Auto-Renew')} />
           )}
-          {editing?.source === 'manual' && (
+          {(editing?.source === 'manual' || editing?.source === 'selfsigned') && (
             <>
-              <div className="text-xs text-slate-500">{t('Leer lassen = unverändert. Beide Felder ausfüllen, um Zertifikat und Schlüssel zu ersetzen.')}</div>
-              <Field label={t('Zertifikat ersetzen (Certificate PEM)')}>
-                <Textarea value={editForm.cert_pem} onChange={e=>setEditForm({...editForm,cert_pem:e.target.value})} rows={4} placeholder="-----BEGIN CERTIFICATE-----" />
+              <div className="text-xs text-slate-500">
+                {editing?.source === 'manual'
+                  ? t('Vorhandenes Zertifikat und Schlüssel. Änderungen nur zum Ersetzen anpassen; Zertifikat und Schlüssel müssen gemeinsam gültig sein.')
+                  : t('Selbstsigniertes Zertifikat – Zertifikat und Schlüssel nur zur Anzeige.')}
+              </div>
+              <Field label={t('Zertifikat (Certificate PEM)')}>
+                <Textarea value={editForm.cert_pem} onChange={e=>setEditForm({...editForm,cert_pem:e.target.value})} rows={6} readOnly={editing?.source !== 'manual'} placeholder="-----BEGIN CERTIFICATE-----" />
               </Field>
-              <Field label={t('Zertifikat ersetzen (Private Key PEM)')}>
-                <Textarea value={editForm.key_pem} onChange={e=>setEditForm({...editForm,key_pem:e.target.value})} rows={4} placeholder="-----BEGIN PRIVATE KEY-----" />
+              <Field label={t('Private Key (Private Key PEM)')}>
+                <Textarea value={editForm.key_pem} onChange={e=>setEditForm({...editForm,key_pem:e.target.value})} rows={6} readOnly={editing?.source !== 'manual'} placeholder="-----BEGIN PRIVATE KEY-----" />
               </Field>
-              <Field label={t('CSR (optional, für spätere Verlängerung)')} hint={editing?.has_csr ? t('Ein CSR ist gespeichert. Leer lassen = unverändert.') : t('Wird nur aufbewahrt und nicht für TLS verwendet.')}>
-                <Textarea value={editForm.csr_pem} onChange={e=>setEditForm({...editForm,csr_pem:e.target.value})} rows={4} placeholder="-----BEGIN CERTIFICATE REQUEST-----" />
-              </Field>
+              {editing?.source === 'manual' && (
+                <Field label={t('CSR (optional, für spätere Verlängerung)')} hint={t('CSR wird nur aufbewahrt und nicht für TLS verwendet. Leeren entfernt den gespeicherten CSR.')}>
+                  <Textarea value={editForm.csr_pem} onChange={e=>setEditForm({...editForm,csr_pem:e.target.value})} rows={4} placeholder="-----BEGIN CERTIFICATE REQUEST-----" />
+                </Field>
+              )}
             </>
           )}
         </div>
+        )}
       </Modal>
 
       <Modal open={openSelf} onClose={()=>setOpenSelf(false)} title={t('Selbstsigniertes Zertifikat erstellen')}

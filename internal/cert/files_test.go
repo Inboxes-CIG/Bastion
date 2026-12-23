@@ -10,9 +10,11 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/inboxes-cig/bastion/internal/db"
 )
 
@@ -93,5 +95,55 @@ func TestNormalizeSelfSignedHosts(t *testing.T) {
 	got := normalizeSelfSignedHosts([]string{" Example.Test ", "example.test", "bad host", ""})
 	if len(got) != 1 || got[0] != "example.test" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestExportCertFilesMirror(t *testing.T) {
+	certPEM, keyPEM := testPair(t)
+	csrPEM := testCSR(t)
+	dir := t.TempDir()
+	m := &Manager{dir: dir}
+	id := uuid.New()
+	c := &db.Certificate{
+		ID:        id,
+		Domain:    "example.test",
+		Issuer:    "example.test",
+		Source:    "manual",
+		CertPEM:   certPEM,
+		KeyPEM:    keyPEM,
+		CSRPEM:    csrPEM,
+		CreatedAt: time.Now(),
+	}
+	if err := m.exportCertFiles(c, certPEM, keyPEM, csrPEM); err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(dir, "manual", id.String(), "cert.pem")
+	keyPath := filepath.Join(dir, "manual", id.String(), "key.pem")
+	csrPath := filepath.Join(dir, "manual", id.String(), "csr.pem")
+	metaPath := filepath.Join(dir, "manual", id.String(), "meta.json")
+	if b, err := os.ReadFile(certPath); err != nil || string(b) != certPEM {
+		t.Fatalf("cert.pem mismatch: %v", err)
+	}
+	if b, err := os.ReadFile(keyPath); err != nil || string(b) != keyPEM {
+		t.Fatalf("key.pem mismatch: %v", err)
+	}
+	if info, err := os.Stat(keyPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("key.pem mode = %v, %v", info, err)
+	}
+	if b, err := os.ReadFile(csrPath); err != nil || strings.TrimSpace(string(b)) != strings.TrimSpace(csrPEM) {
+		t.Fatalf("csr.pem mismatch: %v", err)
+	}
+	if _, err := os.Stat(metaPath); err != nil {
+		t.Fatalf("meta.json missing: %v", err)
+	}
+	if err := m.exportCertFiles(c, certPEM, keyPEM, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(csrPath); !os.IsNotExist(err) {
+		t.Fatalf("csr.pem should be removed, stat err = %v", err)
+	}
+	m.removeCertFiles(id)
+	if _, err := os.Stat(filepath.Join(dir, "manual", id.String())); !os.IsNotExist(err) {
+		t.Fatalf("certificate dir should be removed, stat err = %v", err)
 	}
 }

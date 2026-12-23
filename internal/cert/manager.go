@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"math/big"
 	"net"
 	"sort"
@@ -90,6 +91,7 @@ func (m *Manager) LoadAll() error {
 	m.mu.Lock()
 	m.cache = cache
 	m.mu.Unlock()
+	m.syncCertFiles(certs)
 	return nil
 }
 
@@ -163,6 +165,9 @@ func (m *Manager) AddManual(domain, certPEM, keyPEM, csrPEM string, tenantID str
 	if err := m.DB.Create(&cert).Error; err != nil {
 		return err
 	}
+	if err := m.exportCertFiles(&cert, certPEM, keyPEM, cert.CSRPEM); err != nil {
+		log.Printf("cert: export %s (%s): %v", cert.Domain, cert.ID, err)
+	}
 	c, _ := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
 	names := []string{domain}
 	if leaf != nil {
@@ -221,7 +226,11 @@ func (m *Manager) DeleteByID(id uuid.UUID) error {
 	m.mu.Unlock()
 
 	m.DB.Model(&db.Site{}).Where("cert_id = ?", cert.ID).Update("cert_id", nil)
-	return m.DB.Delete(&db.Certificate{}, "id = ?", id).Error
+	if err := m.DB.Delete(&db.Certificate{}, "id = ?", id).Error; err != nil {
+		return err
+	}
+	m.removeCertFiles(id)
+	return nil
 }
 
 // Names returns the certificate's SANs plus its display domain.
@@ -283,6 +292,7 @@ func (m *Manager) GenerateSelfSigned(hosts []string) (*tls.Certificate, error) {
 	}
 
 	dbCert := db.Certificate{
+		ID:        uuid.New(),
 		Domain:    hosts[0],
 		CertPEM:   string(certPEM),
 		KeyPEM:    string(keyPEM),
@@ -290,9 +300,13 @@ func (m *Manager) GenerateSelfSigned(hosts []string) (*tls.Certificate, error) {
 		NotBefore: &tmpl.NotBefore,
 		NotAfter:  &tmpl.NotAfter,
 		Source:    "manual",
+		CreatedAt: time.Now(),
 	}
 	m.DB.Where("domain = ?", hosts[0]).Delete(&db.Certificate{})
 	m.DB.Create(&dbCert)
+	if err := m.exportCertFiles(&dbCert, string(certPEM), string(keyPEM), ""); err != nil {
+		log.Printf("cert: export %s (%s): %v", dbCert.Domain, dbCert.ID, err)
+	}
 
 	m.mu.Lock()
 	for _, h := range hosts {
@@ -406,6 +420,9 @@ func (m *Manager) CreateSelfSigned(hosts []string, validityDays int, keyType, te
 	}
 	if err := m.DB.Create(cert).Error; err != nil {
 		return nil, err
+	}
+	if err := m.exportCertFiles(cert, string(certPEM), string(keyPEM), ""); err != nil {
+		log.Printf("cert: export %s (%s): %v", cert.Domain, cert.ID, err)
 	}
 
 	m.mu.Lock()

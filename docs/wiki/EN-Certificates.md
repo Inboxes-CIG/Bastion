@@ -85,18 +85,24 @@ Certificates in `certificates` are reloaded by every worker within 60 seconds.
 
 ## Storage
 
-- Manual and self-signed certificates live **entirely in PostgreSQL**
+- Manual and self-signed certificates live **in PostgreSQL**
   (`certificates`): `cert_pem`, `key_pem`, optionally `csr_pem`. Metadata
-  (`issuer`, `not_before`, `not_after`, `source`) are columns.
-- New certificates no longer use `certs/manual/<uuid>/`. On the first start of
-  1.3.1, existing files are imported into the database once and the
-  directories are removed.
+  (`issuer`, `not_before`, `not_after`, `source`) are columns. The database is
+  the authoritative source.
+- Additionally, certificates are mirrored from the database to the filesystem
+  on startup, on the periodic reload and after changes:
+  `/var/lib/bastion/certs/manual/<uuid>/` with `cert.pem`, `key.pem`, optional
+  `csr.pem` and `meta.json`. The directory is removed on deletion.
+- In the view **Certificates → Edit**, certificate, private key and CSR are
+  shown for manual certificates; for self-signed certificates the certificate
+  and key are displayed read-only.
 - Let's Encrypt certificates and ACME state live in the database:
   certificates in `certificates`, the ACME account and challenge tokens in
   `acme_objects`. The old files under `/var/lib/bastion/certs/acme` are
   imported once on first start.
 - Benefit: every worker can issue/renew certificates and answer any HTTP-01
-  challenge without a shared filesystem.
+  challenge without a shared filesystem; the file mirrors are an additional
+  local copy.
 
 ## Expiry notifications
 

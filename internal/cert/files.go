@@ -3,6 +3,7 @@ package cert
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"log"
@@ -14,6 +15,156 @@ import (
 	"github.com/google/uuid"
 	"github.com/inboxes-cig/bastion/internal/db"
 )
+
+type manualMeta struct {
+	ID        string     `json:"id"`
+	Domain    string     `json:"domain"`
+	TenantID  string     `json:"tenant_id,omitempty"`
+	Issuer    string     `json:"issuer"`
+	NotBefore *time.Time `json:"not_before,omitempty"`
+	NotAfter  *time.Time `json:"not_after,omitempty"`
+	Source    string     `json:"source"`
+	HasCSR    bool       `json:"has_csr,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+func (m *Manager) manualDir(id uuid.UUID) string {
+	return filepath.Join(m.dir, "manual", id.String())
+}
+
+func (m *Manager) certPaths(id uuid.UUID) (string, string) {
+	dir := m.manualDir(id)
+	return filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+}
+
+func (m *Manager) csrPath(id uuid.UUID) string {
+	return filepath.Join(m.manualDir(id), "csr.pem")
+}
+
+func writeAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp := fmt.Sprintf("%s.tmp.%d", path, os.Getpid())
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func writeFileIfChanged(path string, data []byte, mode os.FileMode) error {
+	if existing, err := os.ReadFile(path); err == nil && string(existing) == string(data) {
+		if info, statErr := os.Stat(path); statErr == nil && info.Mode().Perm() != mode {
+			return os.Chmod(path, mode)
+		}
+		return nil
+	}
+	return writeAtomic(path, data, mode)
+}
+
+func tenantIDString(id uuid.UUID) string {
+	if id == uuid.Nil {
+		return ""
+	}
+	return id.String()
+}
+
+// exportCertFiles mirrors a DB-backed manual/self-signed certificate to the
+// per-ID directory under certs/manual/<uuid>/ (cert.pem, key.pem, optional
+// csr.pem and meta.json). The database remains the source of truth.
+func (m *Manager) exportCertFiles(cert *db.Certificate, certPEM, keyPEM, csrPEM string) error {
+	if cert == nil || cert.ID == uuid.Nil {
+		return fmt.Errorf("certificate id missing")
+	}
+	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
+		return fmt.Errorf("invalid cert/key: %w", err)
+	}
+	dir := m.manualDir(cert.ID)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o750); err != nil {
+		return err
+	}
+	certPath, keyPath := m.certPaths(cert.ID)
+	if err := writeFileIfChanged(certPath, []byte(certPEM), 0o644); err != nil {
+		return err
+	}
+	if err := writeFileIfChanged(keyPath, []byte(keyPEM), 0o600); err != nil {
+		return err
+	}
+	csrPath := m.csrPath(cert.ID)
+	if strings.TrimSpace(csrPEM) == "" {
+		if err := os.Remove(csrPath); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	} else if err := writeFileIfChanged(csrPath, []byte(strings.TrimSpace(csrPEM)+"\n"), 0o644); err != nil {
+		return err
+	}
+	source := cert.Source
+	if source == "" {
+		source = "manual"
+	}
+	createdAt := cert.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+	}
+	meta := manualMeta{
+		ID:        cert.ID.String(),
+		Domain:    cert.Domain,
+		TenantID:  tenantIDString(cert.TenantID),
+		Issuer:    cert.Issuer,
+		NotBefore: cert.NotBefore,
+		NotAfter:  cert.NotAfter,
+		Source:    source,
+		HasCSR:    strings.TrimSpace(csrPEM) != "",
+		CreatedAt: createdAt,
+	}
+	b, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileIfChanged(filepath.Join(dir, "meta.json"), append(b, '\n'), 0o640)
+}
+
+func (m *Manager) removeCertFiles(id uuid.UUID) {
+	if id == uuid.Nil || strings.TrimSpace(m.dir) == "" {
+		return
+	}
+	dir := m.manualDir(id)
+	if err := os.RemoveAll(dir); err != nil {
+		log.Printf("cert: remove files %s: %v", dir, err)
+	}
+}
+
+func (m *Manager) syncCertFiles(certs []db.Certificate) {
+	for i := range certs {
+		c := &certs[i]
+		if c.Source != "manual" && c.Source != "selfsigned" {
+			continue
+		}
+		certPEM, keyPEM, err := m.readCertPEM(c)
+		if err != nil {
+			log.Printf("cert: export %s (%s): %v", c.Domain, c.ID, err)
+			continue
+		}
+		csrPEM, _ := m.ReadCSR(c)
+		if err := m.exportCertFiles(c, certPEM, keyPEM, csrPEM); err != nil {
+			log.Printf("cert: export %s (%s): %v", c.Domain, c.ID, err)
+		}
+	}
+}
+
+// ReadCertificate returns the certificate and private key PEM for a stored
+// certificate (database first, legacy file fallback).
+func (m *Manager) ReadCertificate(cert *db.Certificate) (string, string, error) {
+	return m.readCertPEM(cert)
+}
 
 func parseCertMeta(certPEM string) (issuer string, notBefore, notAfter *time.Time, leaf *x509.Certificate) {
 	block, _ := pem.Decode([]byte(certPEM))
@@ -45,8 +196,8 @@ func (m *Manager) readCertPEM(cert *db.Certificate) (string, string, error) {
 }
 
 // MigrateManual imports legacy file-based manual certificates into PostgreSQL.
-// The certificate and key are stored in the database and the legacy directory
-// is removed once the data is safely persisted.
+// The certificate and key are stored in the database; file mirrors are then
+// re-exported from the database on every start.
 func (m *Manager) MigrateManual() error {
 	var certs []db.Certificate
 	if err := m.DB.Where("(cert_path IS NOT NULL AND cert_path <> '') OR (csr_path IS NOT NULL AND csr_path <> '')").Find(&certs).Error; err != nil {
@@ -55,12 +206,6 @@ func (m *Manager) MigrateManual() error {
 	var firstErr error
 	for i := range certs {
 		c := &certs[i]
-		legacyDir := ""
-		if c.CertPath != "" {
-			legacyDir = filepath.Dir(c.CertPath)
-		} else if c.CSRPath != "" {
-			legacyDir = filepath.Dir(c.CSRPath)
-		}
 		updates := map[string]interface{}{}
 
 		if c.CertPEM == "" && c.CertPath != "" && c.KeyPath != "" {
@@ -106,54 +251,17 @@ func (m *Manager) MigrateManual() error {
 			continue
 		}
 
-		if legacyDir != "" && strings.EqualFold(filepath.Base(filepath.Dir(legacyDir)), "manual") {
-			if err := os.RemoveAll(legacyDir); err != nil {
-				log.Printf("cert: remove legacy dir %s: %v", legacyDir, err)
-			}
-		}
 		log.Printf("cert: migrated manual certificate %s into the database", c.Domain)
 	}
-	m.cleanupLegacyDirs()
 	return firstErr
 }
 
-// cleanupLegacyDirs removes leftover manual/<uuid> directories whose
-// certificate already lives in the database. This also cleans up after a
-// partially completed migration.
-func (m *Manager) cleanupLegacyDirs() {
-	root := filepath.Join(m.dir, "manual")
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		id, err := uuid.Parse(e.Name())
-		if err != nil {
-			continue
-		}
-		var cert db.Certificate
-		if err := m.DB.Select("id, cert_pem, cert_path").First(&cert, "id = ?", id).Error; err != nil {
-			continue
-		}
-		if cert.CertPEM != "" && cert.CertPath == "" {
-			dir := filepath.Join(root, e.Name())
-			if err := os.RemoveAll(dir); err != nil {
-				log.Printf("cert: remove leftover legacy dir %s: %v", dir, err)
-			}
-		}
-	}
-}
-
-// UpdateMeta refreshes the parsed certificate metadata from the PEM that now
-// lives in the database.
+// UpdateMeta refreshes the parsed certificate metadata and the file mirror.
 func (m *Manager) UpdateMeta(cert *db.Certificate) error {
 	if cert == nil {
 		return nil
 	}
-	certPEM, _, err := m.readCertPEM(cert)
+	certPEM, keyPEM, err := m.readCertPEM(cert)
 	if err != nil {
 		return nil
 	}
@@ -171,10 +279,18 @@ func (m *Manager) UpdateMeta(cert *db.Certificate) error {
 		cert.NotAfter = na
 		updates["not_after"] = na
 	}
-	if len(updates) == 0 {
-		return nil
+	if len(updates) > 0 {
+		if err := m.DB.Model(cert).Updates(updates).Error; err != nil {
+			return err
+		}
 	}
-	return m.DB.Model(cert).Updates(updates).Error
+	if cert.Source == "manual" || cert.Source == "selfsigned" {
+		csrPEM, _ := m.ReadCSR(cert)
+		if err := m.exportCertFiles(cert, certPEM, keyPEM, csrPEM); err != nil {
+			log.Printf("cert: export %s (%s): %v", cert.Domain, cert.ID, err)
+		}
+	}
+	return nil
 }
 
 // ReplaceManual validates and stores new PEM data for an existing manual
@@ -231,6 +347,13 @@ func (m *Manager) ReplaceManualWithCSR(cert *db.Certificate, certPEM, keyPEM, cs
 	if setCSR {
 		cert.CSRPEM = strings.TrimSpace(csrPEM)
 		cert.CSRPath = ""
+	}
+	exportCSR := cert.CSRPEM
+	if setCSR {
+		exportCSR = strings.TrimSpace(csrPEM)
+	}
+	if err := m.exportCertFiles(cert, certPEM, keyPEM, exportCSR); err != nil {
+		log.Printf("cert: export %s (%s): %v", cert.Domain, cert.ID, err)
 	}
 	m.mu.Lock()
 	for _, n := range oldNames {

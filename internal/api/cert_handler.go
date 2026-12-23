@@ -28,6 +28,15 @@ type certRequest struct {
 	TenantID string `json:"tenant_id"`
 }
 
+// certDetailResponse extends the certificate metadata with PEM data for
+// authorized administrators (edit view). List responses never include keys.
+type certDetailResponse struct {
+	*db.Certificate
+	CertPEM string `json:"cert_pem,omitempty"`
+	KeyPEM  string `json:"key_pem,omitempty"`
+	CSRPEM  string `json:"csr_pem,omitempty"`
+}
+
 func (h *CertHandler) List(c *gin.Context) {
 	var certs []db.Certificate
 	q := tenantScoped(c, h.DB.Select("id, tenant_id, site_id, acme_provider_id, acme_group_key, domain, issuer, not_before, not_after, auto_renew, source, email, csr_pem, csr_path, created_at"), "tenant_id")
@@ -181,7 +190,7 @@ func (h *CertHandler) Update(c *gin.Context) {
 		InternalError(c, err.Error())
 		return
 	}
-	if crt.Source == "manual" {
+	if crt.Source == "manual" || crt.Source == "selfsigned" {
 		if err := h.Certs.UpdateMeta(&crt); err != nil {
 			InternalError(c, err.Error())
 			return
@@ -740,7 +749,7 @@ func (h *CertHandler) Get(c *gin.Context) {
 		return
 	}
 	var cert db.Certificate
-	if err := h.DB.Select("id, tenant_id, site_id, acme_provider_id, acme_group_key, domain, issuer, not_before, not_after, auto_renew, source, email, csr_pem, csr_path, created_at").First(&cert, "id = ?", id).Error; err != nil {
+	if err := h.DB.First(&cert, "id = ?", id).Error; err != nil {
 		NotFound(c, "cert not found")
 		return
 	}
@@ -750,5 +759,16 @@ func (h *CertHandler) Get(c *gin.Context) {
 	}
 	cert.HasCSR = h.Certs.HasCSR(&cert)
 	cert.Domains = h.certDomains(&cert)
-	OK(c, cert)
+	resp := &certDetailResponse{Certificate: &cert}
+	if cl := auth.ClaimsFromContext(c); cl != nil && (cl.RoleName == "superadmin" || cl.RoleName == "tenant_admin") &&
+		(cert.Source == "manual" || cert.Source == "selfsigned") {
+		if certPEM, keyPEM, err := h.Certs.ReadCertificate(&cert); err == nil {
+			resp.CertPEM = certPEM
+			resp.KeyPEM = keyPEM
+		}
+		if csr, err := h.Certs.ReadCSR(&cert); err == nil {
+			resp.CSRPEM = csr
+		}
+	}
+	OK(c, resp)
 }
