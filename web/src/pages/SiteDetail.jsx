@@ -840,7 +840,10 @@ export default function SiteDetail() {
               )}
 
               <div className="divide-y divide-slate-100">
-                <Tri label="Force HTTPS" value={form.force_https} onChange={v=>setForm({...form,force_https:v})} effectiveValue={siteInherited('force_https')} />
+                <div>
+                  <Tri label="Force HTTPS" value={form.force_https} onChange={v=>setForm({...form,force_https:v})} effectiveValue={siteInherited('force_https')} />
+                  <div className="text-xs text-slate-400 pb-2 -mt-1">{t('Force HTTPS leitet nur Domains mit vorhandenem Zertifikat auf HTTPS um; Domains ohne Zertifikat bleiben per HTTP erreichbar.')}</div>
+                </div>
                 <Tri label="HSTS" value={form.hsts_enabled} onChange={v=>setForm({...form,hsts_enabled:v})} effectiveValue={siteInherited('hsts_enabled')} />
                 <div className="pt-3"><InheritNumber label={t('HSTS Max Age (s)')} value={form.hsts_max_age} onChange={v=>setForm({...form,hsts_max_age:v})} effectiveValue={inheritedHSTSMaxAge} /></div>
               </div>

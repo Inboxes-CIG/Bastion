@@ -195,7 +195,7 @@ UDP/443 muss in der Firewall offen sein.
 
 ## Force HTTPS
 
-Ist **Force HTTPS** für eine Site oder ein Template aktiv (Default), werden HTTP-Anfragen mit `301` auf HTTPS umgeleitet. Ist die Option für eine Site explizit deaktiviert, werden HTTP-Anfragen an den Upstream weitergeleitet (`X-Forwarded-Proto: http`).
+Ist **Force HTTPS** für eine Site oder ein Template aktiv (Default), werden HTTP-Anfragen mit `301` auf HTTPS umgeleitet – **aber nur für Hosts, für die ein Zertifikat im SNI-Cache vorhanden ist** (exakte Domain oder passende Wildcard). Domains ohne Zertifikat (z. B. eine Domain-Gruppe mit „Kein Zertifikat“ im Einzelzertifikat-Modus) bleiben per HTTP erreichbar und werden an den Upstream weitergeleitet (`X-Forwarded-Proto: http`). Ist die Option für eine Site explizit deaktiviert, werden alle HTTP-Anfragen an den Upstream weitergeleitet.
 
 Admin-Hosts und IP-Adressen werden **immer** auf HTTPS umgeleitet, unabhängig von der Site-Einstellung.
 

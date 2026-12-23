@@ -1552,6 +1552,21 @@ func (s *Server) forceHTTPS(site *db.Site, tmpl *db.SiteTemplate) bool {
 	return true
 }
 
+func (s *Server) hasCertificateForHost(host string) bool {
+	if s.Certs == nil {
+		return false
+	}
+	return s.Certs.HasCertificate(requestHostname(host))
+}
+
+// redirectToHTTPS reports whether an HTTP request for host should be upgraded.
+// Force HTTPS only applies when a certificate is actually available for the
+// host; domains without a certificate (e.g. a per-domain group set to "none")
+// stay reachable over HTTP.
+func (s *Server) redirectToHTTPS(site *db.Site, tmpl *db.SiteTemplate, host string) bool {
+	return s.forceHTTPS(site, tmpl) && s.hasCertificateForHost(host)
+}
+
 func (s *Server) Start() error {
 	httpHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
@@ -1565,7 +1580,7 @@ func (s *Server) Start() error {
 						tmpl = &t
 					}
 				}
-				if !s.forceHTTPS(site, tmpl) {
+				if !s.redirectToHTTPS(site, tmpl, host) {
 					s.proxyHandler(w, r)
 					return
 				}

@@ -160,6 +160,7 @@ export default function Templates() {
               <Toggle checked={form.websocket_enabled} onChange={v=>setForm({...form,websocket_enabled:v})} label="WebSocket" />
               <Toggle checked={form.compression_enabled} onChange={v=>setForm({...form,compression_enabled:v})} label={t('Compression')} />
             </div>
+            <div className="text-xs text-slate-400">{t('Force HTTPS leitet nur Domains mit vorhandenem Zertifikat auf HTTPS um; Domains ohne Zertifikat bleiben per HTTP erreichbar.')}</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label={t('HSTS Max Age')}><Input type="number" value={form.hsts_max_age} onChange={e=>setForm({...form,hsts_max_age:Number(e.target.value)})} /></Field>
               <Field label={t('Rate Limit RPS')}><Input type="number" value={form.rate_limit_rps} onChange={e=>setForm({...form,rate_limit_rps:Number(e.target.value)})} /></Field>

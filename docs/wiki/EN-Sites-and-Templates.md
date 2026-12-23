@@ -195,7 +195,7 @@ UDP/443 must be open in the firewall.
 
 ## Force HTTPS
 
-If **Force HTTPS** is enabled for a site or template (default), HTTP requests are redirected to HTTPS with `301`. If it is explicitly disabled for a site, HTTP requests are proxied to the upstream (`X-Forwarded-Proto: http`).
+If **Force HTTPS** is enabled for a site or template (default), HTTP requests are redirected to HTTPS with `301` – **but only for hosts that have a certificate in the SNI cache** (exact domain or matching wildcard). Domains without a certificate (e.g. a per-domain group set to "No certificate") remain reachable over HTTP and are proxied to the upstream (`X-Forwarded-Proto: http`). If the option is explicitly disabled for a site, all HTTP requests are proxied to the upstream.
 
 Admin hosts and IP addresses are **always** redirected to HTTPS, regardless of the site setting.
 

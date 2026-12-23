@@ -111,6 +111,32 @@ func certLoadPriority(c *db.Certificate) int {
 	return p
 }
 
+// HasCertificate reports whether the SNI cache contains a certificate for the
+// given host (exact name or single-label wildcard). Unlike GetCertificate it
+// does not fall back to the default/admin certificate.
+func (m *Manager) HasCertificate(host string) bool {
+	host = strings.TrimSpace(host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(strings.TrimSuffix(host, "."), "[]"))
+	if host == "" {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if _, ok := m.cache[host]; ok {
+		return true
+	}
+	// Wildcard fallback: *.example.com matches foo.example.com (one label).
+	if i := strings.IndexByte(host, '.'); i > 0 {
+		if _, ok := m.cache["*"+host[i:]]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

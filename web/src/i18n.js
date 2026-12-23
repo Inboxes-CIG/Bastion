@@ -459,6 +459,7 @@ const en = {
   'Eigene Benutzer oder die der Site verwenden': "Use own users or the site's",
   'GeoIP Filter': 'GeoIP filter',
   'HSTS Max Age (s)': 'HSTS max age (s)',
+  'Force HTTPS leitet nur Domains mit vorhandenem Zertifikat auf HTTPS um; Domains ohne Zertifikat bleiben per HTTP erreichbar.': 'Force HTTPS only redirects domains that have a certificate to HTTPS; domains without a certificate remain reachable over HTTP.',
   'IP oder CIDR': 'IP or CIDR',
   'IP-Regeln': 'IP rules',
   'Kommagetrennt, z.B. www.example.com, shop.example.com': 'Comma-separated, e.g. www.example.com, shop.example.com',
