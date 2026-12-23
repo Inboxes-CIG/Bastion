@@ -29,6 +29,24 @@ Ablauf in der GUI: **Site → TLS & Zertifikat → Ausstellen**. Die Seite **Cer
 - ACME-Speicher: Datenbank (`acme_objects`); bestehende Dateien unter `/var/lib/bastion/certs/acme` werden beim ersten Start einmalig importiert.
 - **Mehrere Worker:** Jeder Worker kann Zertifikate ausstellen und erneuern. ACME-Konto, HTTP-01-Challenge-Tokens und Locks liegen in der gemeinsamen Datenbank; jeder Worker kann die Challenge eines anderen beantworten. Die Zertifikate selbst liegen in `certificates` und werden von allen Workern innerhalb von 60 Sekunden geladen.
 
+## Einzelzertifikate pro Domain und manuelle Zertifikate
+
+Unter **Site → TLS & Zertifikat** wird der **Zertifikatstyp** pro Site gespeichert (`cert_mode`):
+
+- **Gemeinsam (alle Domains)**: ein Zertifikat für die Site mit allen Domains/Aliassen.
+- **Einzelzertifikate pro Domain**: pro Domain-Gruppe ein eigenes Zertifikat. Domain und `www` werden nur gruppiert, wenn `www` tatsächlich als Alias eingetragen ist; es werden keine Namen automatisch ergänzt.
+- Der Modus bleibt beim erneuten Öffnen der Site erhalten; auch eine Ausstellung speichert ihn.
+
+Im Einzel-Modus wird pro Domain-Gruppe das Zertifikatsziel gewählt:
+
+- **Let's Encrypt** oder ein aktiver benutzerdefinierter ACME-Anbieter (Ausstellung über ACME)
+- **Manuelles Zertifikat (Kaufzertifikat)**: ein unter **Certificates** hochgeladenes Zertifikat (`source=manual`), das alle Domains der Gruppe abdeckt (SANs inkl. Wildcards) und zum Tenant der Site gehört
+- **Kein Zertifikat**: für diese Gruppe wird kein Zertifikat ausgestellt oder verwaltet
+
+Die Auswahl wird im Tab **Site → TLS & Zertifikat** getroffen; die Schaltfläche heißt bei manuellen/Kein-Zertifikat-Gruppen **Einzelzertifikate anwenden**. Beim vollständigen Erfolg werden ACME-Zertifikate für die Gruppen ausgestellt bzw. wiederverwendet, manuelle Zertifikate zugewiesen und Kein-Zertifikat-Gruppen übersprungen. Alte ACME-Gruppen-/Sammelzertifikate der Site werden entfernt, die Auswahl in `cert_group_configs` gespeichert und `cert_id` auf das erste aktive Gruppen-Zertifikat gesetzt. Manuelle Zertifikate im Zertifikatsspeicher werden nicht gelöscht. Schlägt eine Gruppe fehl, bleiben die bisherigen Zertifikate und Zuordnungen unverändert.
+
+Die Zertifikats-API liefert zusätzlich `domains` (SANs) für die Abdeckungsprüfung. Zertifikate in `certificates` werden von allen Workern innerhalb von 60 Sekunden geladen.
+
 ## Selbstsignierte Zertifikate
 
 **Certificates → Selbstsigniert erstellen** oder in einer Site unter **TLS & Zertifikat → Self-Signed erstellen**.

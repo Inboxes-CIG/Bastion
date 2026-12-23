@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -37,6 +38,7 @@ func (h *CertHandler) List(c *gin.Context) {
 	for i := range certs {
 		certs[i].HasCSR = h.Certs.HasCSR(&certs[i])
 	}
+	h.fillCertDomains(certs)
 	OK(c, certs)
 }
 
@@ -240,6 +242,97 @@ func hasWildcardDomain(domains []string) string {
 	return ""
 }
 
+func normalizeCertMode(raw string) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	if mode == "" {
+		mode = "combined"
+	}
+	if mode != "combined" && mode != "per_domain" {
+		return "", fmt.Errorf("cert_mode must be combined or per_domain")
+	}
+	return mode, nil
+}
+
+func certNameCoversHost(name, host string) bool {
+	n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if n == "" || h == "" {
+		return false
+	}
+	if n == h {
+		return true
+	}
+	if strings.HasPrefix(n, "*.") {
+		suffix := n[1:]
+		if !strings.HasSuffix(h, suffix) || len(h) <= len(suffix) {
+			return false
+		}
+		return !strings.Contains(h[:len(h)-len(suffix)], ".")
+	}
+	return false
+}
+
+func certCoverageMissing(names, domains []string) string {
+	for _, d := range domains {
+		covered := false
+		for _, n := range names {
+			if certNameCoversHost(n, d) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return d
+		}
+	}
+	return ""
+}
+
+func parseManualCertSelection(selection string) (string, bool) {
+	s := strings.TrimSpace(selection)
+	const prefix = "manual:"
+	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return strings.TrimSpace(s[len(prefix):]), true
+	}
+	return "", false
+}
+
+func (h *CertHandler) fillCertDomains(certs []db.Certificate) {
+	if len(certs) == 0 || h.Certs == nil {
+		return
+	}
+	ids := make([]uuid.UUID, len(certs))
+	for i := range certs {
+		ids[i] = certs[i].ID
+	}
+	var full []db.Certificate
+	if err := h.DB.Select("id, domain, cert_pem, key_pem, cert_path, key_path").Where("id IN ?", ids).Find(&full).Error; err != nil {
+		return
+	}
+	byID := make(map[uuid.UUID]db.Certificate, len(full))
+	for _, c := range full {
+		byID[c.ID] = c
+	}
+	for i := range certs {
+		c := certs[i]
+		if f, ok := byID[c.ID]; ok {
+			c = f
+		}
+		certs[i].Domains = h.Certs.Names(&c)
+	}
+}
+
+func (h *CertHandler) certDomains(cert *db.Certificate) []string {
+	if cert == nil || h.Certs == nil {
+		return nil
+	}
+	var full db.Certificate
+	if err := h.DB.Select("id, domain, cert_pem, key_pem, cert_path, key_path").First(&full, "id = ?", cert.ID).Error; err == nil {
+		return h.Certs.Names(&full)
+	}
+	return h.Certs.Names(cert)
+}
+
 func (h *CertHandler) deleteOtherSiteACMECerts(siteID uuid.UUID, keep map[uuid.UUID]bool) error {
 	var certs []db.Certificate
 	if err := h.DB.Where("site_id = ? AND source IN ?", siteID, []string{cert.SourceLetsEncrypt, cert.SourceACME}).Find(&certs).Error; err != nil {
@@ -312,7 +405,8 @@ func (h *CertHandler) Issue(c *gin.Context) {
 	mode := strings.ToLower(strings.TrimSpace(req.Mode))
 
 	// Per-domain certificate mode: create one certificate per configured
-	// domain group (apex + www only when www is actually configured).
+	// domain group (apex + www only when www is actually configured). A group
+	// may instead use a manual (purchased) certificate or no certificate.
 	if hasSite && mode == "per_domain" {
 		groups := cert.GroupSiteDomains(domains)
 		if len(groups) == 0 {
@@ -320,14 +414,66 @@ func (h *CertHandler) Issue(c *gin.Context) {
 			return
 		}
 		results := make([]issueGroupResult, 0, len(groups))
+		configs := make(map[string]string, len(groups))
 		keep := map[uuid.UUID]bool{}
 		successCount := 0
 		for _, g := range groups {
-			providerID := defaultProvider
+			selection := defaultProvider
 			if v, ok := req.GroupProviders[g.Key]; ok && strings.TrimSpace(v) != "" {
-				providerID = normalizeIssueProviderID(v)
+				selection = strings.TrimSpace(v)
 			}
-			res := issueGroupResult{Key: g.Key, Domains: g.Domains, ProviderID: providerID}
+			res := issueGroupResult{Key: g.Key, Domains: g.Domains, ProviderID: selection}
+			if strings.EqualFold(selection, "none") {
+				res.ProviderID = "none"
+				res.OK = true
+				configs[g.Key] = "none"
+				successCount++
+				results = append(results, res)
+				continue
+			}
+			if rawCertID, isManual := parseManualCertSelection(selection); isManual {
+				res.ProviderID = "manual"
+				cid, err := uuid.Parse(rawCertID)
+				if err != nil {
+					res.Error = "invalid manual certificate id"
+					results = append(results, res)
+					continue
+				}
+				var crt db.Certificate
+				if err := h.DB.First(&crt, "id = ?", cid).Error; err != nil {
+					res.Error = "manual certificate not found"
+					results = append(results, res)
+					continue
+				}
+				if crt.Source != "manual" {
+					res.Error = "selected certificate is not a manual certificate"
+					results = append(results, res)
+					continue
+				}
+				if crt.TenantID != site.TenantID && !(cl.RoleName == "superadmin" && crt.TenantID == uuid.Nil) {
+					res.Error = "manual certificate belongs to another tenant"
+					results = append(results, res)
+					continue
+				}
+				if crt.NotAfter != nil && !crt.NotAfter.After(time.Now()) {
+					res.Error = "manual certificate is expired"
+					results = append(results, res)
+					continue
+				}
+				if missing := certCoverageMissing(h.certDomains(&crt), g.Domains); missing != "" {
+					res.Error = fmt.Sprintf("manual certificate does not cover domain %q", missing)
+					results = append(results, res)
+					continue
+				}
+				res.OK = true
+				res.CertificateID = crt.ID.String()
+				configs[g.Key] = "manual:" + crt.ID.String()
+				successCount++
+				results = append(results, res)
+				continue
+			}
+			providerID := normalizeIssueProviderID(selection)
+			res.ProviderID = providerID
 			if w := hasWildcardDomain(g.Domains); w != "" {
 				res.Error = fmt.Sprintf("wildcard domain %q requires DNS-01 (not supported yet)", w)
 				results = append(results, res)
@@ -352,6 +498,7 @@ func (h *CertHandler) Issue(c *gin.Context) {
 			} else {
 				res.OK = true
 				res.CertificateID = saved.ID.String()
+				configs[g.Key] = providerID
 				keep[saved.ID] = true
 				successCount++
 			}
@@ -364,8 +511,9 @@ func (h *CertHandler) Issue(c *gin.Context) {
 			status = "partial"
 		}
 		if status == "issued" {
-			// Remove the old combined/legacy ACME certificate after all groups
-			// were issued successfully. Keep all newly issued group certs.
+			// Remove old ACME certificates that are not kept (including old
+			// group certificates replaced by manual/none choices). Manual
+			// certificates in the library are never deleted here.
 			sid, _ := uuid.Parse(siteID)
 			_ = h.deleteOtherSiteACMECerts(sid, keep)
 			if site.CertID != nil {
@@ -374,10 +522,19 @@ func (h *CertHandler) Issue(c *gin.Context) {
 					_ = h.Certs.DeleteByID(legacy.ID)
 				}
 			}
-			if len(results) > 0 && results[0].OK {
-				if id, err := uuid.Parse(results[0].CertificateID); err == nil {
-					h.DB.Model(&db.Site{}).Where("id = ?", sid).Update("cert_id", id)
+			var firstCertID *uuid.UUID
+			for _, res := range results {
+				if res.OK && res.CertificateID != "" {
+					if id, err := uuid.Parse(res.CertificateID); err == nil {
+						firstCertID = &id
+						break
+					}
 				}
+			}
+			siteUpdate := db.Site{CertMode: "per_domain", CertGroupConfigs: configs, CertID: firstCertID}
+			if err := h.DB.Model(&db.Site{}).Where("id = ?", sid).Select("cert_mode", "cert_group_configs", "cert_id").Updates(&siteUpdate).Error; err != nil {
+				InternalError(c, err.Error())
+				return
 			}
 			_ = h.Certs.LoadAll()
 		}
@@ -432,6 +589,7 @@ func (h *CertHandler) Issue(c *gin.Context) {
 	if hasSite {
 		sid, _ := uuid.Parse(siteID)
 		_ = h.deleteOtherSiteACMECerts(sid, map[uuid.UUID]bool{saved.ID: true})
+		_ = h.DB.Model(&db.Site{}).Where("id = ?", sid).Update("cert_mode", "combined").Error
 		_ = h.Certs.LoadAll()
 	}
 	OK(c, gin.H{
@@ -586,5 +744,6 @@ func (h *CertHandler) Get(c *gin.Context) {
 		return
 	}
 	cert.HasCSR = h.Certs.HasCSR(&cert)
+	cert.Domains = h.certDomains(&cert)
 	OK(c, cert)
 }

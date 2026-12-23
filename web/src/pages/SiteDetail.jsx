@@ -21,7 +21,7 @@ const DEFAULT_MAINTENANCE_PAGE = `<!doctype html>
 
 function emptyForm() {
   return {
-    domain: '', extra_domains: '', tenant_id: '', template_id: '', cert_id: '', enabled: true,
+    domain: '', extra_domains: '', tenant_id: '', template_id: '', cert_id: '', cert_mode: 'combined', enabled: true,
     upstream_url: null, upstream_host: null, upstream_auto_scheme: null, upstream_sni_from_host: null, upstream_insecure_skip_verify: null, geoip_enabled: null, geoip_mode: null, geoip_countries: null,
     http2_enabled: null, http3_enabled: null, force_https: null, hsts_enabled: null, hsts_max_age: null,
     websocket_enabled: null, compression_enabled: null,
@@ -187,7 +187,6 @@ export default function SiteDetail() {
   const [tenants, setTenants] = useState([])
   const [certs, setCerts] = useState([])
   const [acmeProviders, setAcmeProviders] = useState([])
-  const [certMode, setCertMode] = useState('combined')
   const [acmeProvider, setAcmeProvider] = useState('letsencrypt')
   const [groupProviders, setGroupProviders] = useState({})
   const [bots, setBots] = useState([])
@@ -223,7 +222,7 @@ export default function SiteDetail() {
   const applySite = (s) => {
     setForm({
       domain: s.domain, extra_domains: (s.extra_domains||[]).join(', '), tenant_id: s.tenant_id,
-      template_id: s.template_id||'', cert_id: s.cert_id||'', enabled: s.enabled,
+      template_id: s.template_id||'', cert_id: s.cert_id||'', cert_mode: s.cert_mode === 'per_domain' ? 'per_domain' : 'combined', enabled: s.enabled,
       upstream_url: s.upstream_url, upstream_host: s.upstream_host, upstream_auto_scheme: s.upstream_auto_scheme, upstream_sni_from_host: s.upstream_sni_from_host, upstream_insecure_skip_verify: s.upstream_insecure_skip_verify, geoip_enabled: s.geoip_enabled, geoip_mode: s.geoip_mode, geoip_countries: s.geoip_countries,
       http2_enabled: s.http2_enabled, http3_enabled: s.http3_enabled, force_https: s.force_https,
       hsts_enabled: s.hsts_enabled, hsts_max_age: s.hsts_max_age, websocket_enabled: s.websocket_enabled,
@@ -238,6 +237,7 @@ export default function SiteDetail() {
       custom_filters: s.custom_filters ?? null, custom_headers: s.custom_headers ?? null,
     })
     setCustomHeadersText(JSON.stringify(s.custom_headers || {}, null, 2))
+    setGroupProviders({ ...(s.cert_group_configs || {}) })
   }
 
   const loadSite = () => {
@@ -335,12 +335,15 @@ export default function SiteDetail() {
   const siteMethods = (form.methods_mode && form.methods_mode !== 'inherit')
     ? { mode: form.methods_mode, methods: form.allowed_methods || [] }
     : siteMethodsInherited
+  const certMode = form.cert_mode === 'per_domain' ? 'per_domain' : 'combined'
   const currentCert = form.cert_id ? certs.find(c => c.id === form.cert_id) : null
   const isACMECert = (c) => c && (c.source === 'letsencrypt' || c.source === 'acme')
   const certProviderLabel = (c) => {
     if (!c) return '—'
     if (c.source === 'letsencrypt') return "Let's Encrypt"
     if (c.source === 'acme') return acmeProviders.find(p => p.id === c.acme_provider_id)?.name || t('Unbekannt')
+    if (c.source === 'manual') return t('Manuell')
+    if (c.source === 'selfsigned') return 'Self-Signed'
     return c.issuer || '—'
   }
   const certHeading = currentCert && currentCert.source !== 'letsencrypt' ? t('TLS-Zertifikat') : "Let's Encrypt"
@@ -371,13 +374,41 @@ export default function SiteDetail() {
     }
     return groups
   })()
-  const certForGroup = (key) => certs.find(c => c.site_id === id && c.acme_group_key === key && isACMECert(c))
-  const groupProviderValue = (key) => {
+  const isZeroUUID = (v) => !v || String(v).replace(/-/g, '') === '0'.repeat(32)
+  const manualCerts = certs.filter(c => c.source === 'manual' &&
+    (c.tenant_id === form.tenant_id || (isSuper && isZeroUUID(c.tenant_id))))
+  const certNameCoversHost = (name, host) => {
+    const n = String(name || '').trim().toLowerCase().replace(/\.$/, '')
+    const h = String(host || '').trim().toLowerCase().replace(/\.$/, '')
+    if (!n || !h) return false
+    if (n === h) return true
+    if (n.startsWith('*.')) {
+      const suffix = n.slice(1)
+      return h.endsWith(suffix) && h.length > suffix.length && !h.slice(0, h.length - suffix.length).includes('.')
+    }
+    return false
+  }
+  const certCoversDomains = (c, domains) => {
+    const names = (c.domains && c.domains.length ? c.domains : [c.domain])
+    return domains.every(d => names.some(n => certNameCoversHost(n, d)))
+  }
+  const groupSelection = (key) => {
     if (groupProviders[key]) return groupProviders[key]
-    const existing = certForGroup(key)
+    const existing = certs.find(c => c.site_id === id && c.acme_group_key === key && isACMECert(c))
     if (existing) return existing.source === 'letsencrypt' ? 'letsencrypt' : (existing.acme_provider_id || 'letsencrypt')
     return 'letsencrypt'
   }
+  const certForGroup = (key) => {
+    const sel = groupSelection(key)
+    if (sel === 'none') return null
+    if (sel.startsWith('manual:')) return certs.find(c => c.id === sel.slice(7)) || null
+    return certs.find(c => c.site_id === id && c.acme_group_key === key && isACMECert(c)) || null
+  }
+  const groupProviderValue = groupSelection
+  const perDomainHasCustomChoice = siteDomainGroups.some(g => {
+    const sel = groupSelection(g.key)
+    return sel === 'none' || sel.startsWith('manual:')
+  })
 
   const clearSiteCache = async () => {
     setCacheMsg(''); setCacheBusy(true)
@@ -525,7 +556,7 @@ export default function SiteDetail() {
         const ok = results.filter(x => x.ok).length
         const errs = results.filter(x => !x.ok).map(x => `${x.domains.join(', ')}: ${x.error}`)
         if (r.data.status === 'issued') {
-          setLeMsg(t('Einzelzertifikate ausgestellt: {count} Gruppen.', { count: ok }))
+          setLeMsg(t('Einzelzertifikate angewendet: {count} Gruppen.', { count: ok }))
         } else if (r.data.status === 'partial') {
           setLeMsg('Fehler: ' + t('Teilweise ausgestellt: {ok} von {total} Gruppen.', { ok, total: results.length }) + (errs.length ? ' – ' + errs.join('; ') : ''))
         } else {
@@ -716,7 +747,7 @@ export default function SiteDetail() {
                         <Input value={leEmail} onChange={e=>setLeEmail(e.target.value)} placeholder={t('leer lassen ist erlaubt')} />
                       </div>
                       <Field label={t('Zertifikatstyp')}>
-                        <Select value={certMode} onChange={e=>setCertMode(e.target.value)}>
+                        <Select value={certMode} onChange={e=>setForm({...form, cert_mode: e.target.value})}>
                           <option value="combined">{t('Gemeinsam (alle Domains)')}</option>
                           <option value="per_domain">{t('Einzelzertifikate pro Domain')}</option>
                         </Select>
@@ -738,10 +769,14 @@ export default function SiteDetail() {
                     {certMode === 'per_domain' && (
                       <div className="mt-4 space-y-3">
                         <div className="text-xs text-slate-500">{t('Pro Domain-Gruppe wird ein eigenes Zertifikat ausgestellt. Domain und www werden nur gemeinsam gruppiert, wenn www als Alias eingetragen ist; es werden keine Namen automatisch ergänzt. Wildcards benötigen DNS-01 und werden noch nicht unterstützt.')}</div>
+                        <div className="text-xs text-slate-500">{t('Pro Gruppe kann zusätzlich ein vorhandenes manuelles Zertifikat (Kaufzertifikat) ausgewählt oder „Kein Zertifikat“ festgelegt werden. Manuelle Zertifikate werden vorher unter Certificates hochgeladen.')}</div>
                         {siteDomainGroups.length === 0 ? (
                           <div className="text-sm text-slate-400">{t('Keine Domains konfiguriert.')}</div>
                         ) : siteDomainGroups.map(g => {
                           const gc = certForGroup(g.key)
+                          const sel = groupProviderValue(g.key)
+                          const groupManualCerts = manualCerts.filter(c => certCoversDomains(c, g.domains))
+                          const missingSelectedManual = sel.startsWith('manual:') && !groupManualCerts.some(c => 'manual:' + c.id === sel)
                           return (
                             <div key={g.key} className="rounded-lg border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
                               <div className="flex-1 min-w-0">
@@ -749,20 +784,37 @@ export default function SiteDetail() {
                                   {g.domains.map(d => <Badge key={d} variant={isLocalDomain(d)?'amber':'indigo'}>{d}</Badge>)}
                                 </div>
                                 <div className="text-xs text-slate-500 mt-1">
-                                  {gc ? `${certProviderLabel(gc)} · ${gc.issuer || '—'} · ${t('gültig bis')} ${gc.not_after ? new Date(gc.not_after).toLocaleDateString() : '—'}` : t('Noch kein Einzelzertifikat')}
+                                  {sel === 'none'
+                                    ? t('Kein Zertifikat ausgewählt')
+                                    : gc
+                                      ? `${certProviderLabel(gc)} · ${gc.issuer || '—'} · ${t('gültig bis')} ${gc.not_after ? new Date(gc.not_after).toLocaleDateString() : '—'}`
+                                      : t('Noch kein Einzelzertifikat')}
                                 </div>
                               </div>
-                              <div className="sm:w-56">
-                                <Select value={groupProviderValue(g.key)} onChange={e=>setGroupProviders({ ...groupProviders, [g.key]: e.target.value })}>
+                              <div className="sm:w-72">
+                                <Select value={sel} onChange={e=>setGroupProviders({ ...groupProviders, [g.key]: e.target.value })}>
                                   <option value="letsencrypt">Let's Encrypt</option>
                                   {activeACMEProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                  {groupManualCerts.length > 0 && (
+                                    <optgroup label={t('Manuelle Zertifikate (Kaufzertifikate)')}>
+                                      {groupManualCerts.map(c => (
+                                        <option key={c.id} value={'manual:'+c.id}>
+                                          {c.domain} · {c.issuer || '—'}{c.not_after ? ` · ${new Date(c.not_after).toLocaleDateString()}` : ''}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  )}
+                                  {missingSelectedManual && (
+                                    <option value={sel}>{t('Manuelles Zertifikat (nicht passend oder fehlt)')}</option>
+                                  )}
+                                  <option value="none">{t('Kein Zertifikat')}</option>
                                 </Select>
                               </div>
                             </div>
                           )
                         })}
                         <Button variant="success" onClick={issueLE} disabled={leBusy || siteDomainGroups.length === 0}>
-                          <Icon name="certs" className="w-4 h-4" /> {leBusy ? t('Stelle aus...') : t('Einzelzertifikate ausstellen')}
+                          <Icon name="certs" className="w-4 h-4" /> {leBusy ? t('Stelle aus...') : (perDomainHasCustomChoice ? t('Einzelzertifikate anwenden') : t('Einzelzertifikate ausstellen'))}
                         </Button>
                       </div>
                     )}
@@ -780,12 +832,14 @@ export default function SiteDetail() {
                 {selfMsg && <div className={`text-sm mt-2 ${selfMsg.startsWith('Fehler')?'text-red-600':'text-emerald-600'}`}>{selfMsg}</div>}
               </div>
 
-              <Field label={t('Manuelles Zertifikat')}>
-                <Select value={form.cert_id||''} onChange={e=>setForm({...form,cert_id:e.target.value})}>
-                  <option value="">{t('Kein Zertifikat')}</option>
-                  {certs.map(c=><option key={c.id} value={c.id}>{c.domain} ({c.source})</option>)}
-                </Select>
-              </Field>
+              {certMode === 'combined' && (
+                <Field label={t('Manuelles Zertifikat')}>
+                  <Select value={form.cert_id||''} onChange={e=>setForm({...form,cert_id:e.target.value})}>
+                    <option value="">{t('Kein Zertifikat')}</option>
+                    {certs.map(c=><option key={c.id} value={c.id}>{c.domain} ({c.source})</option>)}
+                  </Select>
+                </Field>
+              )}
 
               <div className="divide-y divide-slate-100">
                 <Tri label="Force HTTPS" value={form.force_https} onChange={v=>setForm({...form,force_https:v})} effectiveValue={siteInherited('force_https')} />

@@ -185,9 +185,10 @@ type Site struct {
 	CustomHeaders              map[string]string `gorm:"serializer:json;type:jsonb" json:"custom_headers"`
 	CustomFilters              []CustomFilter    `gorm:"serializer:json;type:jsonb" json:"custom_filters"`
 
-	// Effective (resolved) fields - computed, not stored
-	// Cert reference
-	CertID *uuid.UUID `gorm:"type:uuid" json:"cert_id"`
+	// Cert reference and per-domain certificate mode
+	CertID           *uuid.UUID        `gorm:"type:uuid" json:"cert_id"`
+	CertMode         string            `gorm:"type:text;not null;default:'combined'" json:"cert_mode"`
+	CertGroupConfigs map[string]string `gorm:"serializer:json;type:jsonb" json:"cert_group_configs,omitempty"`
 
 	// Status
 	Enabled bool `gorm:"not null" json:"enabled"`
@@ -284,6 +285,7 @@ type Certificate struct {
 	AutoRenew      bool       `gorm:"default:false" json:"auto_renew"`
 	Source         string     `gorm:"default:manual" json:"source"`
 	Email          string     `json:"email"`
+	Domains        []string   `gorm:"-" json:"domains,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
@@ -524,6 +526,7 @@ type WAFLog struct {
 }
 
 func AutoMigrate(d *gorm.DB) error {
+	hadCertMode := d.Migrator().HasTable(&Site{}) && d.Migrator().HasColumn(&Site{}, "cert_mode")
 	// Early 1.3.1 test builds created "csrpem" (GORM's default for CSRPEM).
 	// Rename it before AutoMigrate so databases upgraded from such a build keep
 	// using the documented "csr_pem" column.
@@ -533,5 +536,21 @@ func AutoMigrate(d *gorm.DB) error {
 			return err
 		}
 	}
-	return d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &ACMEProvider{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{}, &ACMEObject{}, &ACMELock{}, &WAFLog{})
+	if err := d.AutoMigrate(&Tenant{}, &Role{}, &User{}, &SiteTemplate{}, &Site{}, &SiteLocation{}, &ACMEProvider{}, &Certificate{}, &CertificateNotice{}, &GeoIPRule{}, &IPListEntry{}, &ExternalBlocklist{}, &AuditLog{}, &GoodActor{}, &SiteAuthUser{}, &SiteIPRule{}, &RefreshToken{}, &BanStrike{}, &AdminIPRule{}, &AdminGeoPolicy{}, &APIKey{}, &APIIPRule{}, &APISettings{}, &SystemSetting{}, &Worker{}, &WorkerLock{}, &ACMEObject{}, &ACMELock{}, &WAFLog{}); err != nil {
+		return err
+	}
+	// Existing per-domain sites created before cert_mode existed already have
+	// group ACME certificates; remember that mode on first upgrade only.
+	if !hadCertMode && d.Migrator().HasColumn(&Site{}, "cert_mode") {
+		if err := d.Exec(`UPDATE sites SET cert_mode = 'per_domain'
+			WHERE deleted_at IS NULL AND id IN (
+				SELECT DISTINCT site_id FROM certificates
+				WHERE site_id IS NOT NULL AND acme_group_key IS NOT NULL
+				  AND acme_group_key <> '' AND acme_group_key <> 'all'
+				  AND source IN ('letsencrypt', 'acme')
+			)`).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -56,6 +56,7 @@ type siteRequest struct {
 	UpstreamSNIFromHost        *bool    `json:"upstream_sni_from_host"`
 	UpstreamInsecureSkipVerify *bool    `json:"upstream_insecure_skip_verify"`
 	CertID                     *string  `json:"cert_id"`
+	CertMode                   *string  `json:"cert_mode"`
 	Enabled                    *bool    `json:"enabled"`
 
 	// Override fields (nil = inherit from template)
@@ -157,6 +158,15 @@ func (h *SiteHandler) Create(c *gin.Context) {
 	if req.MaintenanceEnabled != nil {
 		maintenanceEnabled = *req.MaintenanceEnabled
 	}
+	certMode := "combined"
+	if req.CertMode != nil {
+		mode, err := normalizeCertMode(*req.CertMode)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		certMode = mode
+	}
 	cl := auth.ClaimsFromContext(c)
 	if cl == nil {
 		Unauthorized(c, "unauthorized")
@@ -225,6 +235,7 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		MaintenanceRetryAfter:      maintenanceRetry,
 		CustomHeaders:              customHeaders,
 		CustomFilters:              filterList(req.CustomFilters),
+		CertMode:                   certMode,
 		Enabled:                    true,
 	}
 	if req.Enabled != nil {
@@ -351,6 +362,14 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		} else if cid, err := uuid.Parse(*req.CertID); err == nil {
 			site.CertID = &cid
 		}
+	}
+	if req.CertMode != nil {
+		mode, err := normalizeCertMode(*req.CertMode)
+		if err != nil {
+			BadRequest(c, err.Error())
+			return
+		}
+		site.CertMode = mode
 	}
 	if req.Enabled != nil {
 		site.Enabled = *req.Enabled
