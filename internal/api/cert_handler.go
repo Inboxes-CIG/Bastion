@@ -297,6 +297,10 @@ func parseManualCertSelection(selection string) (string, bool) {
 	return "", false
 }
 
+func isManualAssignableSource(source string) bool {
+	return source == "manual" || source == "selfsigned"
+}
+
 func (h *CertHandler) fillCertDomains(certs []db.Certificate) {
 	if len(certs) == 0 || h.Certs == nil {
 		return
@@ -431,6 +435,12 @@ func (h *CertHandler) Issue(c *gin.Context) {
 				results = append(results, res)
 				continue
 			}
+			if strings.EqualFold(selection, "manual") {
+				res.ProviderID = "manual"
+				res.Error = "manual certificate not selected"
+				results = append(results, res)
+				continue
+			}
 			if rawCertID, isManual := parseManualCertSelection(selection); isManual {
 				res.ProviderID = "manual"
 				cid, err := uuid.Parse(rawCertID)
@@ -445,8 +455,8 @@ func (h *CertHandler) Issue(c *gin.Context) {
 					results = append(results, res)
 					continue
 				}
-				if crt.Source != "manual" {
-					res.Error = "selected certificate is not a manual certificate"
+				if !isManualAssignableSource(crt.Source) {
+					res.Error = "selected certificate is not a manual or self-signed certificate"
 					results = append(results, res)
 					continue
 				}
@@ -457,11 +467,6 @@ func (h *CertHandler) Issue(c *gin.Context) {
 				}
 				if crt.NotAfter != nil && !crt.NotAfter.After(time.Now()) {
 					res.Error = "manual certificate is expired"
-					results = append(results, res)
-					continue
-				}
-				if missing := certCoverageMissing(h.certDomains(&crt), g.Domains); missing != "" {
-					res.Error = fmt.Sprintf("manual certificate does not cover domain %q", missing)
 					results = append(results, res)
 					continue
 				}

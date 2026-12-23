@@ -64,6 +64,20 @@ func TestCertCoverageMissing(t *testing.T) {
 	}
 }
 
+func TestIsManualAssignableSource(t *testing.T) {
+	if !isManualAssignableSource("manual") {
+		t.Fatal("manual source should be assignable")
+	}
+	if !isManualAssignableSource("selfsigned") {
+		t.Fatal("self-signed source should be assignable")
+	}
+	for _, src := range []string{"letsencrypt", "acme", "", "other"} {
+		if isManualAssignableSource(src) {
+			t.Fatalf("source %q should not be assignable", src)
+		}
+	}
+}
+
 func TestParseManualCertSelection(t *testing.T) {
 	if id, ok := parseManualCertSelection("manual:1234"); !ok || id != "1234" {
 		t.Fatalf("manual selection parsed as %q, %v", id, ok)

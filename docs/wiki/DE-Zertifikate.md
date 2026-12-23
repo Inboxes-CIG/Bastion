@@ -40,12 +40,12 @@ Unter **Site → TLS & Zertifikat** wird der **Zertifikatstyp** pro Site gespeic
 Im Einzel-Modus wird pro Domain-Gruppe das Zertifikatsziel gewählt:
 
 - **Let's Encrypt** oder ein aktiver benutzerdefinierter ACME-Anbieter (Ausstellung über ACME)
-- **Manuelles Zertifikat (Kaufzertifikat)**: ein unter **Certificates** hochgeladenes Zertifikat (`source=manual`), das alle Domains der Gruppe abdeckt (SANs inkl. Wildcards) und zum Tenant der Site gehört
+- **Manuell**: über die Schaltfläche **Zertifikat zuweisen** öffnet sich ein Auswahlfenster mit allen **manuellen und selbstsignierten** Zertifikaten des Site-Tenants (`source=manual` oder `source=selfsigned`). Es gibt **keinen Domain-Filter** – die Auswahl richtet sich nur nach dem Tenant (Ablaufdatum wird bei der Anwendung geprüft). Die Zuweisung wird intern als `manual:<cert-id>` in `cert_group_configs` gespeichert
 - **Kein Zertifikat**: für diese Gruppe wird kein Zertifikat ausgestellt oder verwaltet
 
-Die Auswahl wird im Tab **Site → TLS & Zertifikat** getroffen; die Schaltfläche heißt bei manuellen/Kein-Zertifikat-Gruppen **Einzelzertifikate anwenden**. Beim vollständigen Erfolg werden ACME-Zertifikate für die Gruppen ausgestellt bzw. wiederverwendet, manuelle Zertifikate zugewiesen und Kein-Zertifikat-Gruppen übersprungen. Alte ACME-Gruppen-/Sammelzertifikate der Site werden entfernt, die Auswahl in `cert_group_configs` gespeichert und `cert_id` auf das erste aktive Gruppen-Zertifikat gesetzt. Manuelle Zertifikate im Zertifikatsspeicher werden nicht gelöscht. Schlägt eine Gruppe fehl, bleiben die bisherigen Zertifikate und Zuordnungen unverändert.
+Die Auswahl wird im Tab **Site → TLS & Zertifikat** getroffen; die Schaltfläche heißt bei manuellen/Kein-Zertifikat-Gruppen **Einzelzertifikate anwenden**. Beim vollständigen Erfolg werden ACME-Zertifikate für die Gruppen ausgestellt bzw. wiederverwendet, manuelle/selbstsignierte Zertifikate zugewiesen und Kein-Zertifikat-Gruppen übersprungen. Alte ACME-Gruppen-/Sammelzertifikate der Site werden entfernt, die Auswahl in `cert_group_configs` gespeichert und `cert_id` auf das erste aktive Gruppen-Zertifikat gesetzt. Manuelle und selbstsignierte Zertifikate im Zertifikatsspeicher werden nicht gelöscht. Schlägt eine Gruppe fehl, bleiben die bisherigen Zertifikate und Zuordnungen unverändert.
 
-Die Zertifikats-API liefert zusätzlich `domains` (SANs) für die Abdeckungsprüfung. Zertifikate in `certificates` werden von allen Workern innerhalb von 60 Sekunden geladen.
+Zertifikate in `certificates` werden von allen Workern innerhalb von 60 Sekunden geladen.
 
 ## Selbstsignierte Zertifikate
 

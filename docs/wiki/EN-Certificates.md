@@ -40,12 +40,12 @@ Under **Site → TLS & certificate**, the **certificate type** is remembered per
 In per-domain mode, every domain group selects its certificate target:
 
 - **Let's Encrypt** or an active custom ACME provider (issued via ACME)
-- **Manual certificate (purchased)**: a certificate uploaded under **Certificates** (`source=manual`) that covers all domains of the group (SANs including wildcards) and belongs to the site's tenant
+- **Manual**: the **Assign certificate** button opens a picker listing all **manual and self-signed** certificates of the site's tenant (`source=manual` or `source=selfsigned`). There is **no domain filter** – selection is by tenant only (expiry is checked when applying). The assignment is stored internally as `manual:<cert-id>` in `cert_group_configs`
 - **No certificate**: no certificate is issued or managed for this group
 
-The per-group selection is made in the site TLS tab; when manual/no-certificate groups are present the button reads **Apply individual certificates**. On full success, ACME group certificates are issued/reused, manual certificates are assigned and no-certificate groups are skipped. Old ACME group/combined certificates of the site are removed, the selection is stored in `cert_group_configs`, and `cert_id` points to the first active group certificate. Manual certificates in the certificate store are never deleted here. If any group fails, existing certificates and assignments remain unchanged.
+The per-group selection is made in the site TLS tab; when manual/no-certificate groups are present the button reads **Apply individual certificates**. On full success, ACME group certificates are issued/reused, manual/self-signed certificates are assigned and no-certificate groups are skipped. Old ACME group/combined certificates of the site are removed, the selection is stored in `cert_group_configs`, and `cert_id` points to the first active group certificate. Manual and self-signed certificates in the certificate store are never deleted here. If any group fails, existing certificates and assignments remain unchanged.
 
-The certificate API additionally returns `domains` (SANs) for coverage checks. Certificates in `certificates` are reloaded by every worker within 60 seconds.
+Certificates in `certificates` are reloaded by every worker within 60 seconds.
 
 ## Self-signed certificates
 

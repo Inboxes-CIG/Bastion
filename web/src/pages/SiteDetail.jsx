@@ -189,6 +189,7 @@ export default function SiteDetail() {
   const [acmeProviders, setAcmeProviders] = useState([])
   const [acmeProvider, setAcmeProvider] = useState('letsencrypt')
   const [groupProviders, setGroupProviders] = useState({})
+  const [certPickerGroup, setCertPickerGroup] = useState(null)
   const [bots, setBots] = useState([])
   const [countries, setCountries] = useState([])
   const [loading, setLoading] = useState(!isNew)
@@ -238,6 +239,7 @@ export default function SiteDetail() {
     })
     setCustomHeadersText(JSON.stringify(s.custom_headers || {}, null, 2))
     setGroupProviders({ ...(s.cert_group_configs || {}) })
+    setCertPickerGroup(null)
   }
 
   const loadSite = () => {
@@ -374,24 +376,10 @@ export default function SiteDetail() {
     }
     return groups
   })()
-  const isZeroUUID = (v) => !v || String(v).replace(/-/g, '') === '0'.repeat(32)
-  const manualCerts = certs.filter(c => c.source === 'manual' &&
-    (c.tenant_id === form.tenant_id || (isSuper && isZeroUUID(c.tenant_id))))
-  const certNameCoversHost = (name, host) => {
-    const n = String(name || '').trim().toLowerCase().replace(/\.$/, '')
-    const h = String(host || '').trim().toLowerCase().replace(/\.$/, '')
-    if (!n || !h) return false
-    if (n === h) return true
-    if (n.startsWith('*.')) {
-      const suffix = n.slice(1)
-      return h.endsWith(suffix) && h.length > suffix.length && !h.slice(0, h.length - suffix.length).includes('.')
-    }
-    return false
-  }
-  const certCoversDomains = (c, domains) => {
-    const names = (c.domains && c.domains.length ? c.domains : [c.domain])
-    return domains.every(d => names.some(n => certNameCoversHost(n, d)))
-  }
+  const tenantCerts = certs
+    .filter(c => (c.source === 'manual' || c.source === 'selfsigned') && c.tenant_id === form.tenant_id)
+    .slice()
+    .sort((a, b) => String(a.domain || '').localeCompare(String(b.domain || '')) || String(a.id || '').localeCompare(String(b.id || '')))
   const groupSelection = (key) => {
     if (groupProviders[key]) return groupProviders[key]
     const existing = certs.find(c => c.site_id === id && c.acme_group_key === key && isACMECert(c))
@@ -400,14 +388,14 @@ export default function SiteDetail() {
   }
   const certForGroup = (key) => {
     const sel = groupSelection(key)
-    if (sel === 'none') return null
+    if (sel === 'none' || sel === 'manual') return null
     if (sel.startsWith('manual:')) return certs.find(c => c.id === sel.slice(7)) || null
     return certs.find(c => c.site_id === id && c.acme_group_key === key && isACMECert(c)) || null
   }
   const groupProviderValue = groupSelection
   const perDomainHasCustomChoice = siteDomainGroups.some(g => {
     const sel = groupSelection(g.key)
-    return sel === 'none' || sel.startsWith('manual:')
+    return sel === 'none' || sel === 'manual' || sel.startsWith('manual:')
   })
 
   const clearSiteCache = async () => {
@@ -543,6 +531,16 @@ export default function SiteDetail() {
   const issueLE = async () => {
     setLeMsg(''); setLeBusy(true)
     try {
+      if (certMode === 'per_domain') {
+        const pendingManual = siteDomainGroups.find(g => {
+          const sel = groupSelection(g.key)
+          return sel === 'manual' || (sel.startsWith('manual:') && !certs.some(c => c.id === sel.slice(7)))
+        })
+        if (pendingManual) {
+          setLeMsg('Fehler: ' + t('Bitte für alle Manuell-Gruppen ein Zertifikat auswählen.'))
+          return
+        }
+      }
       const body = {
         site_id: id,
         email: leEmail,
@@ -769,14 +767,16 @@ export default function SiteDetail() {
                     {certMode === 'per_domain' && (
                       <div className="mt-4 space-y-3">
                         <div className="text-xs text-slate-500">{t('Pro Domain-Gruppe wird ein eigenes Zertifikat ausgestellt. Domain und www werden nur gemeinsam gruppiert, wenn www als Alias eingetragen ist; es werden keine Namen automatisch ergänzt. Wildcards benötigen DNS-01 und werden noch nicht unterstützt.')}</div>
-                        <div className="text-xs text-slate-500">{t('Pro Gruppe kann zusätzlich ein vorhandenes manuelles Zertifikat (Kaufzertifikat) ausgewählt oder „Kein Zertifikat“ festgelegt werden. Manuelle Zertifikate werden vorher unter Certificates hochgeladen.')}</div>
+                        <div className="text-xs text-slate-500">{t('Pro Gruppe kann zusätzlich „Manuell“ gewählt werden: über „Zertifikat zuweisen“ wird ein manuelles oder selbstsigniertes Zertifikat des Tenants ausgewählt (ohne Domain-Filter). „Kein Zertifikat“ überspringt die Gruppe.')}</div>
                         {siteDomainGroups.length === 0 ? (
                           <div className="text-sm text-slate-400">{t('Keine Domains konfiguriert.')}</div>
                         ) : siteDomainGroups.map(g => {
                           const gc = certForGroup(g.key)
                           const sel = groupProviderValue(g.key)
-                          const groupManualCerts = manualCerts.filter(c => certCoversDomains(c, g.domains))
-                          const missingSelectedManual = sel.startsWith('manual:') && !groupManualCerts.some(c => 'manual:' + c.id === sel)
+                          const modeSel = sel.startsWith('manual:') ? 'manual' : sel
+                          const manualStatus = sel.startsWith('manual:') && !gc
+                            ? t('Zertifikat nicht gefunden')
+                            : (modeSel === 'manual' ? t('Noch kein Zertifikat zugewiesen') : '')
                           return (
                             <div key={g.key} className="rounded-lg border border-slate-200 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
                               <div className="flex-1 min-w-0">
@@ -786,29 +786,27 @@ export default function SiteDetail() {
                                 <div className="text-xs text-slate-500 mt-1">
                                   {sel === 'none'
                                     ? t('Kein Zertifikat ausgewählt')
-                                    : gc
-                                      ? `${certProviderLabel(gc)} · ${gc.issuer || '—'} · ${t('gültig bis')} ${gc.not_after ? new Date(gc.not_after).toLocaleDateString() : '—'}`
-                                      : t('Noch kein Einzelzertifikat')}
+                                    : modeSel === 'manual'
+                                      ? (gc
+                                          ? `${certProviderLabel(gc)} · ${gc.issuer || '—'} · ${t('gültig bis')} ${gc.not_after ? new Date(gc.not_after).toLocaleDateString() : '—'}`
+                                          : manualStatus)
+                                      : gc
+                                        ? `${certProviderLabel(gc)} · ${gc.issuer || '—'} · ${t('gültig bis')} ${gc.not_after ? new Date(gc.not_after).toLocaleDateString() : '—'}`
+                                        : t('Noch kein Einzelzertifikat')}
                                 </div>
                               </div>
-                              <div className="sm:w-72">
-                                <Select value={sel} onChange={e=>setGroupProviders({ ...groupProviders, [g.key]: e.target.value })}>
+                              <div className="sm:w-72 space-y-2">
+                                <Select value={modeSel} onChange={e=>setGroupProviders({ ...groupProviders, [g.key]: e.target.value })}>
                                   <option value="letsencrypt">Let's Encrypt</option>
                                   {activeACMEProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                                  {groupManualCerts.length > 0 && (
-                                    <optgroup label={t('Manuelle Zertifikate (Kaufzertifikate)')}>
-                                      {groupManualCerts.map(c => (
-                                        <option key={c.id} value={'manual:'+c.id}>
-                                          {c.domain} · {c.issuer || '—'}{c.not_after ? ` · ${new Date(c.not_after).toLocaleDateString()}` : ''}
-                                        </option>
-                                      ))}
-                                    </optgroup>
-                                  )}
-                                  {missingSelectedManual && (
-                                    <option value={sel}>{t('Manuelles Zertifikat (nicht passend oder fehlt)')}</option>
-                                  )}
+                                  <option value="manual">{t('Manuell')}</option>
                                   <option value="none">{t('Kein Zertifikat')}</option>
                                 </Select>
+                                {modeSel === 'manual' && (
+                                  <Button type="button" variant="secondary" size="sm" className="w-full" onClick={()=>setCertPickerGroup(g.key)}>
+                                    <Icon name="certs" className="w-4 h-4" /> {gc ? t('Zertifikat ändern') : t('Zertifikat zuweisen')}
+                                  </Button>
+                                )}
                               </div>
                             </div>
                           )
@@ -1305,6 +1303,44 @@ export default function SiteDetail() {
             </div>
           </form>
         )}
+      </Modal>
+
+      <Modal
+        open={!!certPickerGroup}
+        onClose={()=>setCertPickerGroup(null)}
+        title={t('Zertifikat auswählen')}
+        size="lg"
+        footer={<Button variant="secondary" onClick={()=>setCertPickerGroup(null)}>{t('Abbrechen')}</Button>}
+      >
+        <div className="space-y-3">
+          <div className="text-xs text-slate-500">{t('Manuelle und selbstsignierte Zertifikate des Tenants')}</div>
+          {tenantCerts.length === 0 ? (
+            <Alert variant="info">{t('Keine manuellen oder selbstsignierten Zertifikate für diesen Tenant vorhanden.')}</Alert>
+          ) : (
+            <div className="space-y-2 max-h-[28rem] overflow-y-auto">
+              {tenantCerts.map(c => {
+                const active = certPickerGroup && groupSelection(certPickerGroup) === 'manual:' + c.id
+                return (
+                  <button key={c.id} type="button"
+                    onClick={()=>{
+                      setGroupProviders(prev => ({ ...prev, [certPickerGroup]: 'manual:' + c.id }))
+                      setCertPickerGroup(null)
+                    }}
+                    className={`w-full text-left rounded-lg border p-3 transition-colors ${active ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-indigo-300 hover:bg-slate-50'}`}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-slate-800">{c.domain}</span>
+                      <Badge variant={c.source === 'selfsigned' ? 'amber' : 'slate'}>{c.source === 'selfsigned' ? 'Self-Signed' : t('Manuell')}</Badge>
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1">{c.issuer || '—'} · {t('gültig bis')} {c.not_after ? new Date(c.not_after).toLocaleDateString() : '—'}</div>
+                    {c.domains && c.domains.length > 0 && (
+                      <div className="text-xs text-slate-400 mt-1 break-all">{c.domains.join(', ')}</div>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   )
