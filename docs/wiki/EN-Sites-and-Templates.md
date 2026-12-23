@@ -19,6 +19,7 @@ A **site** connects one or more domains to an upstream. **Templates** hold reusa
 | `extra_domains` | Additional domains/aliases, same upstream |
 | `upstream_url` | Target, e.g. `http://127.0.0.1:3000` |
 | `upstream_host` | Optional `Host` header to the backend |
+| `upstream_auto_scheme` | Optional: follow the incoming request scheme for the upstream (HTTP → `http://`, HTTPS → `https://`); host, port and path stay from `upstream_url`. `null`/inherit = template value |
 | `upstream_sni_from_host` | For HTTPS upstreams, use the **requested domain** (or effective Host header) as TLS SNI; required by backends with strict SNI checks and sites with multiple domains |
 | `upstream_insecure_skip_verify` | Ignore the HTTPS upstream's TLS certificate (self-signed backends only) |
 | `tenant_id` | Tenant |
@@ -48,6 +49,7 @@ A location applies to a path prefix and can override almost everything a site co
 | `path_prefix` | Path, e.g. `/api` or `/static` |
 | `enabled` | Location active/inactive |
 | `upstream_url` / `upstream_host` | Dedicated backend for this path |
+| `upstream_auto_scheme` | Use the upstream scheme (http/https) automatically matching the incoming request for this path |
 | `upstream_sni_from_host` | Build the TLS SNI for this path from the requested domain |
 | `upstream_insecure_skip_verify` | Disable TLS verification for the HTTPS upstream |
 | `auth_enabled` | Basic Auth for this path |
@@ -157,6 +159,7 @@ bastion_add_site --csv sites.csv             # create sites
 ## Upstream
 
 - `upstream_url` must be a complete `http://` or `https://` target.
+- With `upstream_auto_scheme: true` (site/template/location), the scheme of `upstream_url` is replaced per request with the incoming request scheme: HTTP → `http://`, HTTPS → `https://`. Host, port and path are preserved. The SSRF check runs on the effective URL; `X-Forwarded-Proto` stays the client protocol. `null`/inherit = template/site value, default `off`.
 - Bastion sets `X-Forwarded-Proto: https`, `X-Forwarded-Host` and (if configured) the `Host` header.
 - WebSocket upgrades are supported automatically.
 - The upstream must be reachable from the Bastion host; `127.0.0.1` refers to the Bastion server.

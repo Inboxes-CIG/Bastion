@@ -30,6 +30,7 @@ type exportField struct {
 var siteExportFields = []exportField{
 	{Key: "upstream_url", Label: "Upstream-URL", Group: "upstream", Site: true, Loc: true},
 	{Key: "upstream_host", Label: "Upstream-Host", Group: "upstream", Site: true, Loc: true},
+	{Key: "upstream_auto_scheme", Label: "Upstream-Protokoll automatisch", Group: "upstream", Def: "aus", Site: true, Loc: true},
 	{Key: "upstream_sni_from_host", Label: "SNI aus Host", Group: "upstream", Def: "aus", Site: true, Loc: true},
 	{Key: "upstream_insecure_skip_verify", Label: "Upstream-TLS-Prüfung deaktiviert", Group: "upstream", Def: "aus", Site: true, Loc: true},
 

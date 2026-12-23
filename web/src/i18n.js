@@ -291,6 +291,8 @@ const en = {
   'Custom Headers müssen ein JSON-Objekt mit String-Werten sein': 'Custom headers must be a JSON object with string values',
   'Auth (Basic)': 'Auth (Basic)',
   'Upstream TLS ignorieren': 'Ignore upstream TLS',
+  'Upstream-Protokoll automatisch (HTTP/HTTPS)': 'Automatic upstream protocol (HTTP/HTTPS)',
+  'Automatisches Upstream-Protokoll: Bei HTTP-Anfragen wird http://, bei HTTPS-Anfragen https:// zum Backend verwendet. Host, Port und Pfad bleiben aus der Upstream-URL erhalten.': 'Automatic upstream protocol: HTTP requests use http:// and HTTPS requests use https:// to the backend. Host, port and path are taken from the upstream URL.',
 
   // Certificates
   'Zertifikat löschen?': 'Delete certificate?',

@@ -19,6 +19,7 @@ Eine **Site** verbindet eine oder mehrere Domains mit einem Upstream. **Template
 | `extra_domains` | Weitere Domains/Aliase, gleicher Upstream |
 | `upstream_url` | Ziel, z. B. `http://127.0.0.1:3000` |
 | `upstream_host` | Optionaler `Host`-Header zum Backend |
+| `upstream_auto_scheme` | Optional: Schema des Upstreams automatisch an die eingehende Anfrage anpassen (HTTP → `http://`, HTTPS → `https://`); Host, Port und Pfad bleiben aus `upstream_url`. `null`/inherit = Template-Wert |
 | `upstream_sni_from_host` | Bei HTTPS-Upstreams die **aufgerufene Domain** (bzw. den effektiven Host-Header) als TLS-SNI verwenden; wichtig für Backends mit strikter SNI-Prüfung und Sites mit mehreren Domains |
 | `upstream_insecure_skip_verify` | TLS-Zertifikat des HTTPS-Upstreams ignorieren (nur für selbstsignierte Backends) |
 | `tenant_id` | Mandant |
@@ -48,6 +49,7 @@ Eine Location gilt für einen Pfad-Prefix und kann fast alles überschreiben, wa
 | `path_prefix` | Pfad, z. B. `/api` oder `/static` |
 | `enabled` | Location aktiv/inaktiv |
 | `upstream_url` / `upstream_host` | Eigenes Backend für diesen Pfad |
+| `upstream_auto_scheme` | Schema (http/https) für diesen Pfad automatisch wie die eingehende Anfrage verwenden |
 | `upstream_sni_from_host` | TLS-SNI für diesen Pfad aus der aufgerufenen Domain bilden |
 | `upstream_insecure_skip_verify` | TLS-Prüfung zum HTTPS-Upstream deaktivieren |
 | `auth_enabled` | Basic Auth für diesen Pfad |
@@ -157,6 +159,7 @@ bastion_add_site --csv sites.csv             # anlegen
 ## Upstream
 
 - `upstream_url` muss ein vollständiges `http://`- oder `https://`-Ziel sein.
+- Mit `upstream_auto_scheme: true` (Site/Template/Location) wird das Schema der `upstream_url` pro Request durch das der eingehenden Anfrage ersetzt: HTTP → `http://`, HTTPS → `https://`. Host, Port und Pfad bleiben unverändert. Die SSRF-Prüfung läuft auf der effektiven URL; `X-Forwarded-Proto` bleibt das Protokoll des Clients. `null`/inherit = Template- bzw. Site-Wert, Standard `aus`.
 - Bastion setzt `X-Forwarded-Proto: https`, `X-Forwarded-Host` und (falls konfiguriert) den `Host`-Header.
 - WebSocket-Upgrades werden automatisch unterstützt.
 - Der Upstream muss vom Bastion-Host erreichbar sein; `127.0.0.1` bezieht sich auf den Bastion-Server.

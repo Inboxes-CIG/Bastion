@@ -88,6 +88,7 @@ type SiteTemplate struct {
 	// Inheritable config fields
 	UpstreamURL                *string           `json:"upstream_url"`
 	UpstreamHost               *string           `json:"upstream_host"`
+	UpstreamAutoScheme         *bool             `json:"upstream_auto_scheme"`
 	UpstreamSNIFromHost        *bool             `json:"upstream_sni_from_host"`
 	UpstreamInsecureSkipVerify *bool             `json:"upstream_insecure_skip_verify"`
 	UpstreamAllowPrivate       bool              `json:"-"`
@@ -142,6 +143,7 @@ type Site struct {
 	// Override fields (nil = inherit from template)
 	UpstreamURL                *string           `json:"upstream_url"`
 	UpstreamHost               *string           `json:"upstream_host"`
+	UpstreamAutoScheme         *bool             `json:"upstream_auto_scheme"`
 	UpstreamSNIFromHost        *bool             `json:"upstream_sni_from_host"`
 	UpstreamInsecureSkipVerify *bool             `json:"upstream_insecure_skip_verify"`
 	UpstreamAllowPrivate       bool              `json:"-"`
@@ -208,6 +210,7 @@ type SiteLocation struct {
 
 	UpstreamURL                *string        `json:"upstream_url"`
 	UpstreamHost               *string        `json:"upstream_host"`
+	UpstreamAutoScheme         *bool          `json:"upstream_auto_scheme"`
 	UpstreamSNIFromHost        *bool          `json:"upstream_sni_from_host"`
 	UpstreamInsecureSkipVerify *bool          `json:"upstream_insecure_skip_verify"`
 	UpstreamAllowPrivate       bool           `json:"-"`

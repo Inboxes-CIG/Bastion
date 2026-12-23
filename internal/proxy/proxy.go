@@ -994,6 +994,18 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		upstreamSNIFromHost = *tmpl.UpstreamSNIFromHost
 	}
 
+	// Optionally follow the client's scheme: HTTP requests go to http://,
+	// HTTPS requests go to https:// for the backend. Host, port and path from
+	// the configured upstream URL are preserved.
+	upstreamAutoScheme := false
+	if loc.UpstreamAutoScheme != nil {
+		upstreamAutoScheme = *loc.UpstreamAutoScheme
+	} else if site.UpstreamAutoScheme != nil {
+		upstreamAutoScheme = *site.UpstreamAutoScheme
+	} else if tmpl != nil && tmpl.UpstreamAutoScheme != nil {
+		upstreamAutoScheme = *tmpl.UpstreamAutoScheme
+	}
+
 	if upstreamURL == "" {
 		entry.BlockReason = "no_upstream"
 		sw.WriteHeader(http.StatusBadGateway)
@@ -1187,6 +1199,15 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if upstreamAutoScheme {
+		withScheme, err := applyRequestScheme(upstreamURL, r.TLS != nil)
+		if err != nil {
+			entry.BlockReason = "bad_upstream"
+			sw.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		upstreamURL = withScheme
+	}
 	upstream, err := url.Parse(upstreamURL)
 	if err != nil {
 		entry.BlockReason = "bad_upstream"
@@ -1362,6 +1383,25 @@ func geoCountryBlocked(mode string, countries []string, cc string) bool {
 
 func shouldBlockGeoIP(blocked, botGeoExempted bool) bool {
 	return blocked && !botGeoExempted
+}
+
+// applyRequestScheme replaces the http/https scheme of an upstream URL with
+// the scheme of the incoming request (http for plain connections, https for
+// TLS connections). Host, port and path are preserved.
+func applyRequestScheme(rawURL string, tlsRequest bool) (string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("unsupported upstream scheme %q", u.Scheme)
+	}
+	if tlsRequest {
+		u.Scheme = "https"
+	} else {
+		u.Scheme = "http"
+	}
+	return u.String(), nil
 }
 
 func effBool(siteVal, tmplVal *bool, def bool) bool {

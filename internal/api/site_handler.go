@@ -52,6 +52,7 @@ type siteRequest struct {
 	ExtraDomains               []string `json:"extra_domains"`
 	UpstreamURL                *string  `json:"upstream_url"`
 	UpstreamHost               *string  `json:"upstream_host"`
+	UpstreamAutoScheme         *bool    `json:"upstream_auto_scheme"`
 	UpstreamSNIFromHost        *bool    `json:"upstream_sni_from_host"`
 	UpstreamInsecureSkipVerify *bool    `json:"upstream_insecure_skip_verify"`
 	CertID                     *string  `json:"cert_id"`
@@ -184,6 +185,7 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		ExtraDomains:               db.StringArray(req.ExtraDomains),
 		UpstreamURL:                req.UpstreamURL,
 		UpstreamHost:               req.UpstreamHost,
+		UpstreamAutoScheme:         req.UpstreamAutoScheme,
 		UpstreamSNIFromHost:        req.UpstreamSNIFromHost,
 		UpstreamInsecureSkipVerify: req.UpstreamInsecureSkipVerify,
 		GeoIPEnabled:               req.GeoIPEnabled,
@@ -333,6 +335,7 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	if req.UpstreamHost != nil {
 		site.UpstreamHost = req.UpstreamHost
 	}
+	site.UpstreamAutoScheme = req.UpstreamAutoScheme
 	site.UpstreamSNIFromHost = req.UpstreamSNIFromHost
 	site.UpstreamInsecureSkipVerify = req.UpstreamInsecureSkipVerify
 	if req.TemplateID != nil {
@@ -524,6 +527,7 @@ func EffectiveSiteConfig(site db.Site, tmpl *db.SiteTemplate) map[string]interfa
 	}
 	cfg["upstream_insecure_skip_verify"] = getBool(site.UpstreamInsecureSkipVerify, nil)
 	cfg["upstream_sni_from_host"] = getBool(site.UpstreamSNIFromHost, nil)
+	cfg["upstream_auto_scheme"] = getBool(site.UpstreamAutoScheme, nil)
 	cfg["geoip_enabled"] = getBool(site.GeoIPEnabled, nil)
 	cfg["geoip_mode"] = getStr(site.GeoIPMode, nil)
 	cfg["http2_enabled"] = getBool(site.HTTP2Enabled, nil)
@@ -548,6 +552,9 @@ func EffectiveSiteConfig(site db.Site, tmpl *db.SiteTemplate) map[string]interfa
 		}
 		if site.UpstreamSNIFromHost == nil {
 			cfg["upstream_sni_from_host"] = tmpl.UpstreamSNIFromHost
+		}
+		if site.UpstreamAutoScheme == nil {
+			cfg["upstream_auto_scheme"] = tmpl.UpstreamAutoScheme
 		}
 		if site.GeoIPMode == nil {
 			cfg["geoip_mode"] = tmpl.GeoIPMode

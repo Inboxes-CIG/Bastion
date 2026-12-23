@@ -54,6 +54,7 @@ type templateRequest struct {
 	Description                string             `json:"description"`
 	UpstreamURL                *string            `json:"upstream_url"`
 	UpstreamHost               *string            `json:"upstream_host"`
+	UpstreamAutoScheme         *bool              `json:"upstream_auto_scheme"`
 	UpstreamSNIFromHost        *bool              `json:"upstream_sni_from_host"`
 	UpstreamInsecureSkipVerify *bool              `json:"upstream_insecure_skip_verify"`
 	GeoIPEnabled               *bool              `json:"geoip_enabled"`
@@ -158,6 +159,7 @@ func (h *TemplateHandler) Create(c *gin.Context) {
 		Description:                req.Description,
 		UpstreamURL:                req.UpstreamURL,
 		UpstreamHost:               req.UpstreamHost,
+		UpstreamAutoScheme:         req.UpstreamAutoScheme,
 		UpstreamSNIFromHost:        req.UpstreamSNIFromHost,
 		UpstreamInsecureSkipVerify: req.UpstreamInsecureSkipVerify,
 		UpstreamAllowPrivate:       privateAllowed,
@@ -252,6 +254,7 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 		}
 	}
 	t.UpstreamHost = req.UpstreamHost
+	t.UpstreamAutoScheme = req.UpstreamAutoScheme
 	t.UpstreamSNIFromHost = req.UpstreamSNIFromHost
 	t.UpstreamInsecureSkipVerify = req.UpstreamInsecureSkipVerify
 	t.GeoIPEnabled = req.GeoIPEnabled

@@ -7,7 +7,7 @@ import MethodsEditor from '../components/MethodsEditor.jsx'
 import BotEditor from '../components/BotEditor.jsx'
 import { t } from '../i18n.js'
 
-const empty = { name:'', description:'', tenant_id:'', upstream_url:'', upstream_host:'', upstream_sni_from_host:false, waf_mode:'off', custom_filters:[], upstream_insecure_skip_verify:false, geoip_enabled:false, geoip_mode:'allow', geoip_countries:[], http2_enabled:true, http3_enabled:false, force_https:true, hsts_enabled:true, hsts_max_age:31536000, websocket_enabled:false, compression_enabled:true, rate_limit_rps:0, rate_limit_burst:0, max_body_size_mb:0, cache_enabled:true, cache_ttl:60, cache_max_object_kb:256, cache_force:false, cache_allow_cookie:false, auth_enabled:false, methods_mode:'all', allowed_methods:[], bot_mode:'off', bot_allow:[], bot_block:[], bot_verify:true, bot_exempt:true, bot_geo_exempt:false, custom_bots_mode:'own', custom_bots:[], custom_headers:{} }
+const empty = { name:'', description:'', tenant_id:'', upstream_url:'', upstream_host:'', upstream_auto_scheme:false, upstream_sni_from_host:false, waf_mode:'off', custom_filters:[], upstream_insecure_skip_verify:false, geoip_enabled:false, geoip_mode:'allow', geoip_countries:[], http2_enabled:true, http3_enabled:false, force_https:true, hsts_enabled:true, hsts_max_age:31536000, websocket_enabled:false, compression_enabled:true, rate_limit_rps:0, rate_limit_burst:0, max_body_size_mb:0, cache_enabled:true, cache_ttl:60, cache_max_object_kb:256, cache_force:false, cache_allow_cookie:false, auth_enabled:false, methods_mode:'all', allowed_methods:[], bot_mode:'off', bot_allow:[], bot_block:[], bot_verify:true, bot_exempt:true, bot_geo_exempt:false, custom_bots_mode:'own', custom_bots:[], custom_headers:{} }
 
 const TABS = [
   { id: 'general', label: t('Allgemein') },
@@ -45,7 +45,7 @@ export default function Templates() {
     setEditing(tpl.id)
     setTab('general')
     setForm({
-      name:tpl.name, description:tpl.description||'', tenant_id:tpl.tenant_id, upstream_url:tpl.upstream_url||'', upstream_host:tpl.upstream_host||'', upstream_sni_from_host:tpl.upstream_sni_from_host??false, waf_mode:tpl.waf_mode||'off', custom_filters:tpl.custom_filters||[], upstream_insecure_skip_verify:tpl.upstream_insecure_skip_verify??false,
+      name:tpl.name, description:tpl.description||'', tenant_id:tpl.tenant_id, upstream_url:tpl.upstream_url||'', upstream_host:tpl.upstream_host||'', upstream_auto_scheme:tpl.upstream_auto_scheme??false, upstream_sni_from_host:tpl.upstream_sni_from_host??false, waf_mode:tpl.waf_mode||'off', custom_filters:tpl.custom_filters||[], upstream_insecure_skip_verify:tpl.upstream_insecure_skip_verify??false,
       geoip_enabled:tpl.geoip_enabled??false, geoip_mode:tpl.geoip_mode||'allow', geoip_countries:tpl.geoip_countries||[], http2_enabled:tpl.http2_enabled??true,
       http3_enabled:tpl.http3_enabled??false, force_https:tpl.force_https??true, hsts_enabled:tpl.hsts_enabled??true,
       hsts_max_age:tpl.hsts_max_age??31536000, websocket_enabled:tpl.websocket_enabled??false,
@@ -138,6 +138,9 @@ export default function Templates() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label={t('Upstream URL')} className="sm:col-span-2"><Input value={form.upstream_url} onChange={e=>setForm({...form,upstream_url:e.target.value})} placeholder="http://backend:8080" /></Field>
             <Field label={t('Upstream Host / Name (Host-Header)')} className="sm:col-span-2"><Input value={form.upstream_host} onChange={e=>setForm({...form,upstream_host:e.target.value})} placeholder={t('z.B. backend.internal (leer = Original-Host)')} /></Field>
+            <Field label={t('Upstream-Protokoll automatisch (HTTP/HTTPS)')} className="sm:col-span-2" hint={t('Automatisches Upstream-Protokoll: Bei HTTP-Anfragen wird http://, bei HTTPS-Anfragen https:// zum Backend verwendet. Host, Port und Pfad bleiben aus der Upstream-URL erhalten.')}>
+              <div className="pt-2"><Toggle checked={form.upstream_auto_scheme} onChange={v=>setForm({...form,upstream_auto_scheme:v})} label={form.upstream_auto_scheme?t('an'):t('aus')} /></div>
+            </Field>
             <Field label={t('SNI = aufgerufene Domain')} className="sm:col-span-2" hint={t('Nur für HTTPS-Upstreams. Bei mehreren Domains wird automatisch die jeweils aufgerufene Domain als TLS-SNI verwendet.')}>
               <div className="pt-2"><Toggle checked={form.upstream_sni_from_host} onChange={v=>setForm({...form,upstream_sni_from_host:v})} label={form.upstream_sni_from_host?t('an'):t('aus')} /></div>
             </Field>
