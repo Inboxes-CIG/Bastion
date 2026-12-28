@@ -71,6 +71,64 @@ func normalizeDomainList(in []string) []string {
 	return out
 }
 
+func normalizeDomainKey(raw string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+}
+
+// findSiteDomainConflict checks whether any primary/alias domain of the
+// requested site is already used by another site (case-insensitive). It
+// returns the conflicting domain and the existing site's primary domain.
+func findSiteDomainConflict(domain string, extras []string, sites []db.Site, excludeID uuid.UUID) (string, string) {
+	requested := make([]string, 0, 1+len(extras))
+	seenReq := make(map[string]bool)
+	addReq := func(raw string) {
+		key := normalizeDomainKey(raw)
+		if key == "" || seenReq[key] {
+			return
+		}
+		seenReq[key] = true
+		requested = append(requested, key)
+	}
+	addReq(domain)
+	for _, d := range extras {
+		addReq(d)
+	}
+	for i := range sites {
+		s := &sites[i]
+		if excludeID != uuid.Nil && s.ID == excludeID {
+			continue
+		}
+		existing := make(map[string]bool)
+		if key := normalizeDomainKey(s.Domain); key != "" {
+			existing[key] = true
+		}
+		for _, d := range s.ExtraDomains {
+			if key := normalizeDomainKey(d); key != "" {
+				existing[key] = true
+			}
+		}
+		for _, dom := range requested {
+			if existing[dom] {
+				owner := strings.TrimSpace(s.Domain)
+				if owner == "" {
+					owner = s.ID.String()
+				}
+				return dom, owner
+			}
+		}
+	}
+	return "", ""
+}
+
+func (h *SiteHandler) checkSiteDomainConflict(domain string, extras []string, excludeID uuid.UUID) (string, string, error) {
+	var sites []db.Site
+	if err := h.DB.Select("id, domain, extra_domains").Find(&sites).Error; err != nil {
+		return "", "", err
+	}
+	dom, owner := findSiteDomainConflict(domain, extras, sites, excludeID)
+	return dom, owner, nil
+}
+
 type siteRequest struct {
 	TenantID                   string   `json:"tenant_id"`
 	TemplateID                 *string  `json:"template_id"`
@@ -130,6 +188,19 @@ func (h *SiteHandler) Create(c *gin.Context) {
 	var req siteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		BadRequest(c, err.Error())
+		return
+	}
+	domain := strings.TrimSpace(req.Domain)
+	if domain == "" {
+		BadRequest(c, "domain required")
+		return
+	}
+	extraDomains := normalizeDomainList(req.ExtraDomains)
+	if conflict, owner, err := h.checkSiteDomainConflict(domain, extraDomains, uuid.Nil); err != nil {
+		InternalError(c, err.Error())
+		return
+	} else if conflict != "" {
+		BadRequest(c, fmt.Sprintf("domain %q is already used by site %q", conflict, owner))
 		return
 	}
 	if req.CustomFilters != nil {
@@ -222,8 +293,8 @@ func (h *SiteHandler) Create(c *gin.Context) {
 	}
 	site := db.Site{
 		TenantID:                   tid,
-		Domain:                     req.Domain,
-		ExtraDomains:               db.StringArray(normalizeDomainList(req.ExtraDomains)),
+		Domain:                     domain,
+		ExtraDomains:               db.StringArray(extraDomains),
 		Notes:                      notes,
 		UpstreamURL:                req.UpstreamURL,
 		UpstreamHost:               req.UpstreamHost,
@@ -355,11 +426,30 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		BadRequest(c, err.Error())
 		return
 	}
+	newDomain := site.Domain
 	if req.Domain != "" {
-		site.Domain = req.Domain
+		newDomain = strings.TrimSpace(req.Domain)
+		if newDomain == "" {
+			BadRequest(c, "domain required")
+			return
+		}
+	}
+	newExtras := []string(site.ExtraDomains)
+	if req.ExtraDomains != nil {
+		newExtras = normalizeDomainList(req.ExtraDomains)
+	}
+	if conflict, owner, err := h.checkSiteDomainConflict(newDomain, newExtras, site.ID); err != nil {
+		InternalError(c, err.Error())
+		return
+	} else if conflict != "" {
+		BadRequest(c, fmt.Sprintf("domain %q is already used by site %q", conflict, owner))
+		return
+	}
+	if req.Domain != "" {
+		site.Domain = newDomain
 	}
 	if req.ExtraDomains != nil {
-		site.ExtraDomains = db.StringArray(normalizeDomainList(req.ExtraDomains))
+		site.ExtraDomains = db.StringArray(newExtras)
 	}
 	if req.Notes != nil {
 		site.Notes = *req.Notes

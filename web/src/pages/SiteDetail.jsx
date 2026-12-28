@@ -188,7 +188,7 @@ function splitDomainList(value) {
   return out
 }
 
-function extractDomainsFromApache(text) {
+function extractDomainsFromConfig(text) {
   const out = []
   const seen = new Set()
   const add = (raw) => {
@@ -201,7 +201,7 @@ function extractDomainsFromApache(text) {
     } else if ((s.match(/:/g) || []).length === 1) {
       s = s.split(':')[0]
     }
-    s = s.trim().toLowerCase().replace(/\.+$/, '')
+    s = s.trim().toLowerCase().replace(/^\.+/, '').replace(/\.+$/, '')
     if (!s || /\s/.test(s)) return
     const isHostname = /^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(s)
     const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(s)
@@ -210,11 +210,19 @@ function extractDomainsFromApache(text) {
     seen.add(s)
     out.push(s)
   }
-  for (const line of String(text || '').split(/\r?\n/)) {
+  const lines = String(text || '').split(/\r?\n/)
+  const clean = lines.map(line => line.replace(/#.*$/, '')).join('\n')
+  // Apache / LiteSpeed Enterprise: ServerName / ServerAlias
+  // OpenLiteSpeed: vhDomain / vhAliases
+  for (const line of lines) {
     const stripped = line.replace(/#.*$/, '').trim()
-    const m = stripped.match(/^(ServerName|ServerAlias)\s+(.+)$/i)
+    const m = stripped.match(/^(ServerName|ServerAlias|vhDomain|vhAliases)\s+(.+)$/i)
     if (!m) continue
     for (const v of m[2].split(/[\s,;]+/)) add(v)
+  }
+  // nginx: server_name a.example.com b.example.com; (may span lines)
+  for (const m of clean.matchAll(/\bserver_name\s+([^;]+);/gi)) {
+    for (const v of m[1].split(/[\s,;]+/)) add(v)
   }
   return out
 }
@@ -610,7 +618,7 @@ export default function SiteDetail() {
   }
 
   const applyApacheDomains = () => {
-    const found = extractDomainsFromApache(apacheConfigText)
+    const found = extractDomainsFromConfig(apacheConfigText)
     if (found.length === 0) {
       setApacheMsg(t('Keine Domains in der Konfiguration gefunden.'))
       return
@@ -779,9 +787,9 @@ export default function SiteDetail() {
             <div className="space-y-5">
               <Field label={t('Primary Domain')} hint={t('Die Haupt-Domain dieser Site.')}><Input value={form.domain} onChange={e=>setForm({...form,domain:e.target.value})} /></Field>
               <Field label={t('Alias-Domains')} hint={t('Komma-, Leerzeichen- oder zeilengetrennt, z.B. www.example.com shop.example.com')}><Input value={form.extra_domains} onChange={e=>setForm({...form,extra_domains:e.target.value})} onBlur={()=>setForm(prev=>({...prev, extra_domains: splitDomainList(prev.extra_domains).join(', ')}))} placeholder="www.example.com, api.example.com" /></Field>
-              <Field label={t('Apache-Konfiguration (Snippet)')} hint={t('ServerName-/ServerAlias-Zeilen einfügen; die Domains werden in die Alias-Domains übernommen.')}>
+              <Field label={t('Webserver-Konfiguration (Snippet)')} hint={t('Apache-, nginx- oder LiteSpeed-Konfiguration einfügen (ServerName/ServerAlias, server_name, vhDomain/vhAliases); die Domains werden in die Alias-Domains übernommen.')}>
                 <Textarea value={apacheConfigText} onChange={e=>{ setApacheConfigText(e.target.value); setApacheMsg('') }} rows={5}
-                  placeholder={'<VirtualHost *:443>\n  ServerName example.com\n  ServerAlias www.example.com shop.example.com\n</VirtualHost>'} />
+                  placeholder={'<VirtualHost *:443>\n  ServerName example.com\n  ServerAlias www.example.com shop.example.com\n</VirtualHost>\n\nserver {\n  server_name example.com www.example.com;\n}'} />
               </Field>
               <div className="flex flex-wrap items-center gap-2 -mt-3">
                 <Button type="button" variant="secondary" size="sm" onClick={applyApacheDomains} disabled={!apacheConfigText.trim()}>

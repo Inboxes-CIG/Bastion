@@ -107,7 +107,7 @@ Bastion compares the `Host` header (without port), case-insensitively, with `dom
 ## Domains in the GUI
 
 - **Alias domains** can be entered comma-, space- or newline-separated (e.g. `www.example.com shop.example.com` or `www.example.com, shop.example.com`). Leaving the field and saving replaces spaces with commas; the API also normalizes `extra_domains` (comma, semicolon, whitespace, newline) and removes duplicates.
-- Under **Site → Domains** there is a free-text field **Apache configuration (snippet)**: pasted `ServerName`/`ServerAlias` lines are parsed and the found domains (excluding the primary domain and existing entries) are added to the alias domains.
+- Under **Site → Domains** there is a free-text field **Web server configuration (snippet)**: pasted Apache, nginx or LiteSpeed configurations are scanned for domains (`ServerName`/`ServerAlias`, `server_name`, `vhDomain`/`vhAliases`); the found domains (excluding the primary domain and existing entries) are added to the alias domains.
 - **Copy templates:** in the template list, the copy icon creates a complete copy of all settings named `<Name> (Kopie)`.
 
 ## Creating sites from the command line (`bastion_add_site`)

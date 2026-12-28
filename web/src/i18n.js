@@ -883,6 +883,8 @@ const en = {
   'Komma-, Leerzeichen- oder zeilengetrennt, z.B. www.example.com shop.example.com': 'Comma-, space- or newline-separated, e.g. www.example.com shop.example.com',
   'Apache-Konfiguration (Snippet)': 'Apache configuration (snippet)',
   'ServerName-/ServerAlias-Zeilen einfügen; die Domains werden in die Alias-Domains übernommen.': 'Paste ServerName/ServerAlias lines; their domains are added to the alias domains.',
+  'Webserver-Konfiguration (Snippet)': 'Web server configuration (snippet)',
+  'Apache-, nginx- oder LiteSpeed-Konfiguration einfügen (ServerName/ServerAlias, server_name, vhDomain/vhAliases); die Domains werden in die Alias-Domains übernommen.': 'Paste Apache, nginx or LiteSpeed configuration (ServerName/ServerAlias, server_name, vhDomain/vhAliases); their domains are added to the alias domains.',
   'Domains übernehmen': 'Import domains',
   'Keine Domains in der Konfiguration gefunden.': 'No domains found in the configuration.',
   'Keine neuen Domains gefunden.': 'No new domains found.',
