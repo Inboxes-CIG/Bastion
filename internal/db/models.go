@@ -139,6 +139,7 @@ type Site struct {
 	// Primary domain + extra domains (aliases)
 	Domain       string      `gorm:"not null" json:"domain"`
 	ExtraDomains StringArray `gorm:"type:jsonb" json:"extra_domains"`
+	Notes        string      `gorm:"type:text" json:"notes"`
 
 	// Override fields (nil = inherit from template)
 	UpstreamURL                *string           `json:"upstream_url"`

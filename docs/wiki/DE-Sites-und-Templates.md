@@ -17,6 +17,7 @@ Eine **Site** verbindet eine oder mehrere Domains mit einem Upstream. **Template
 |---|---|
 | `domain` | Primäre Domain (Host-Matching) |
 | `extra_domains` | Weitere Domains/Aliase, gleicher Upstream |
+| `notes` | Freie Bemerkung/Notiz zur Site (nur Dokumentation) |
 | `upstream_url` | Ziel, z. B. `http://127.0.0.1:3000` |
 | `upstream_host` | Optionaler `Host`-Header zum Backend |
 | `upstream_auto_scheme` | Optional: Schema des Upstreams automatisch an die eingehende Anfrage anpassen (HTTP → `http://`, HTTPS → `https://`); Host, Port und Pfad bleiben aus `upstream_url`. `null`/inherit = Template-Wert |

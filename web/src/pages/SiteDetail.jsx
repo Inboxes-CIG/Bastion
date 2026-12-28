@@ -21,7 +21,7 @@ const DEFAULT_MAINTENANCE_PAGE = `<!doctype html>
 
 function emptyForm() {
   return {
-    domain: '', extra_domains: '', tenant_id: '', template_id: '', cert_id: '', cert_mode: 'combined', enabled: true,
+    domain: '', extra_domains: '', notes: '', tenant_id: '', template_id: '', cert_id: '', cert_mode: 'combined', enabled: true,
     upstream_url: null, upstream_host: null, upstream_auto_scheme: null, upstream_sni_from_host: null, upstream_insecure_skip_verify: null, geoip_enabled: null, geoip_mode: null, geoip_countries: null,
     http2_enabled: null, http3_enabled: null, force_https: null, hsts_enabled: null, hsts_max_age: null,
     websocket_enabled: null, compression_enabled: null,
@@ -269,7 +269,7 @@ export default function SiteDetail() {
 
   const applySite = (s) => {
     setForm({
-      domain: s.domain, extra_domains: (s.extra_domains||[]).join(', '), tenant_id: s.tenant_id,
+      domain: s.domain, extra_domains: (s.extra_domains||[]).join(', '), notes: s.notes || '', tenant_id: s.tenant_id,
       template_id: s.template_id||'', cert_id: s.cert_id||'', cert_mode: s.cert_mode === 'per_domain' ? 'per_domain' : 'combined', enabled: s.enabled,
       upstream_url: s.upstream_url, upstream_host: s.upstream_host, upstream_auto_scheme: s.upstream_auto_scheme, upstream_sni_from_host: s.upstream_sni_from_host, upstream_insecure_skip_verify: s.upstream_insecure_skip_verify, geoip_enabled: s.geoip_enabled, geoip_mode: s.geoip_mode, geoip_countries: s.geoip_countries,
       http2_enabled: s.http2_enabled, http3_enabled: s.http3_enabled, force_https: s.force_https,
@@ -768,6 +768,9 @@ export default function SiteDetail() {
               </Field>
               <Field label="Status">
                 <div className="pt-2"><Toggle checked={form.enabled} onChange={v=>setForm({...form,enabled:v})} label={form.enabled?t('Aktiv'):t('Deaktiviert')} /></div>
+              </Field>
+              <Field label={t('Bemerkung')} className="sm:col-span-2">
+                <Textarea value={form.notes} onChange={e=>setForm({...form,notes:e.target.value})} rows={3} placeholder={t('Optionale Notiz zur Site...')} />
               </Field>
             </div>
           )}

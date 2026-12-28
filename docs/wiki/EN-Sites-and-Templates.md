@@ -17,6 +17,7 @@ A **site** connects one or more domains to an upstream. **Templates** hold reusa
 |---|---|
 | `domain` | Primary domain (host matching) |
 | `extra_domains` | Additional domains/aliases, same upstream |
+| `notes` | Free-form site remark/note (documentation only) |
 | `upstream_url` | Target, e.g. `http://127.0.0.1:3000` |
 | `upstream_host` | Optional `Host` header to the backend |
 | `upstream_auto_scheme` | Optional: follow the incoming request scheme for the upstream (HTTP → `http://`, HTTPS → `https://`); host, port and path stay from `upstream_url`. `null`/inherit = template value |

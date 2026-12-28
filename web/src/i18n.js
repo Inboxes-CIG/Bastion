@@ -890,6 +890,8 @@ const en = {
   'Einstellungen wurden gespeichert.': 'Settings were saved.',
   'Template kopieren': 'Copy template',
   'Template löschen': 'Delete template',
+  'Bemerkung': 'Notes',
+  'Optionale Notiz zur Site...': 'Optional site note...',
 }
 
 const LANGS_KEY = 'bastion_lang'

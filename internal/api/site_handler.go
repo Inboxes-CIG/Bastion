@@ -76,6 +76,7 @@ type siteRequest struct {
 	TemplateID                 *string  `json:"template_id"`
 	Domain                     string   `json:"domain" binding:"required"`
 	ExtraDomains               []string `json:"extra_domains"`
+	Notes                      *string  `json:"notes"`
 	UpstreamURL                *string  `json:"upstream_url"`
 	UpstreamHost               *string  `json:"upstream_host"`
 	UpstreamAutoScheme         *bool    `json:"upstream_auto_scheme"`
@@ -215,10 +216,15 @@ func (h *SiteHandler) Create(c *gin.Context) {
 		BadRequest(c, "invalid tenant_id")
 		return
 	}
+	notes := ""
+	if req.Notes != nil {
+		notes = *req.Notes
+	}
 	site := db.Site{
 		TenantID:                   tid,
 		Domain:                     req.Domain,
 		ExtraDomains:               db.StringArray(normalizeDomainList(req.ExtraDomains)),
+		Notes:                      notes,
 		UpstreamURL:                req.UpstreamURL,
 		UpstreamHost:               req.UpstreamHost,
 		UpstreamAutoScheme:         req.UpstreamAutoScheme,
@@ -354,6 +360,9 @@ func (h *SiteHandler) Update(c *gin.Context) {
 	}
 	if req.ExtraDomains != nil {
 		site.ExtraDomains = db.StringArray(normalizeDomainList(req.ExtraDomains))
+	}
+	if req.Notes != nil {
+		site.Notes = *req.Notes
 	}
 	if req.UpstreamURL != nil {
 		if *req.UpstreamURL == "" {
