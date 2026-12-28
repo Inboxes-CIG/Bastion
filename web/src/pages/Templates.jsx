@@ -78,6 +78,14 @@ export default function Templates() {
     } catch(e) { setErr(e.message) }
   }
 
+  const copy = async (id) => {
+    setErr('')
+    try {
+      await api('/templates/'+id+'/copy', { method:'POST' })
+      load()
+    } catch(e) { setErr(e.message) }
+  }
+
   const del = async (id) => {
     if (!confirm(t('Template löschen? Sites werden abgekoppelt.'))) return
     await api('/templates/'+id, { method:'DELETE' }); load()
@@ -100,9 +108,10 @@ export default function Templates() {
               <td className="px-4 py-3 text-xs text-slate-500">{tpl.upstream_url || '—'}</td>
               <td className="px-4 py-3 text-xs">{tpl.http2_enabled===null?'—':tpl.http2_enabled?t('an'):t('aus')}</td>
               <td className="px-4 py-3 text-xs">{tpl.geoip_enabled?t('an'):t('aus')}</td>
-              <td className="px-4 py-3 text-right">
-                <button onClick={()=>openEdit(tpl)} className="p-1.5 text-slate-400 hover:text-indigo-600"><Icon name="edit" className="w-4 h-4" stroke /></button>
-                <button onClick={()=>del(tpl.id)} className="p-1.5 text-slate-400 hover:text-red-600"><Icon name="trash" className="w-4 h-4" stroke /></button>
+              <td className="px-4 py-3 text-right whitespace-nowrap">
+                <button onClick={()=>copy(tpl.id)} className="p-1.5 text-slate-400 hover:text-indigo-600" title={t('Template kopieren')}><Icon name="copy" className="w-4 h-4" stroke /></button>
+                <button onClick={()=>openEdit(tpl)} className="p-1.5 text-slate-400 hover:text-indigo-600" title={t('Template bearbeiten')}><Icon name="edit" className="w-4 h-4" stroke /></button>
+                <button onClick={()=>del(tpl.id)} className="p-1.5 text-slate-400 hover:text-red-600" title={t('Template löschen')}><Icon name="trash" className="w-4 h-4" stroke /></button>
               </td>
             </tr>
           )} />

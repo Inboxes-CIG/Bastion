@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -322,6 +323,35 @@ func (h *TemplateHandler) Update(c *gin.Context) {
 		return
 	}
 	OK(c, t)
+}
+
+func (h *TemplateHandler) Copy(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		BadRequest(c, "invalid id")
+		return
+	}
+	var src db.SiteTemplate
+	if err := h.DB.First(&src, "id = ?", id).Error; err != nil {
+		NotFound(c, "template not found")
+		return
+	}
+	if !canAccessTenant(c, &src.TenantID) {
+		NotFound(c, "template not found")
+		return
+	}
+	now := time.Now()
+	dup := src
+	dup.ID = uuid.New()
+	dup.Name = src.Name + " (Kopie)"
+	dup.CreatedAt = now
+	dup.UpdatedAt = now
+	if err := h.DB.Create(&dup).Error; err != nil {
+		InternalError(c, err.Error())
+		return
+	}
+	audit.SetDetail(c, fmt.Sprintf("Template %q kopiert", src.Name))
+	Created(c, dup)
 }
 
 func (h *TemplateHandler) Delete(c *gin.Context) {

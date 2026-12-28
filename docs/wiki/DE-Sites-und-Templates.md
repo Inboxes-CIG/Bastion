@@ -103,6 +103,12 @@ Jedes Feld ist ein Zeiger (`*bool`, `*int`, `*string`):
 
 Bastion vergleicht den `Host`-Header (ohne Port) case-insensitiv mit `domain` und allen `extra_domains`. Kein Treffer → `502 Bad Gateway` mit `block_reason=unknown_site`.
 
+## Domains in der GUI
+
+- **Alias-Domains** können komma-, leerzeichen- oder zeilengetrennt eingegeben werden (z. B. `www.example.com shop.example.com` oder `www.example.com, shop.example.com`). Beim Verlassen des Feldes und beim Speichern werden Leerzeichen durch Kommas ersetzt; die API normalisiert `extra_domains` ebenfalls (Komma, Semikolon, Leerzeichen, Zeilenumbruch) und entfernt Duplikate.
+- Unter **Site → Domains** gibt es ein Freifeld **Apache-Konfiguration (Snippet)**: eingefügte `ServerName`-/`ServerAlias`-Zeilen werden ausgelesen; die gefundenen Domains (ohne die Primary Domain und bereits vorhandene Einträge) werden in die Alias-Domains übernommen.
+- **Templates kopieren:** In der Template-Liste erstellt das Kopier-Symbol eine vollständige Kopie aller Einstellungen mit dem Namen `<Name> (Kopie)`.
+
 ## Sites per Kommandozeile anlegen (`bastion_add_site`)
 
 Auf installierten Systemen liegt der Console-Helfer unter `/usr/local/bin/bastion_add_site` (im Quellbaum `./bastion_add_site`). Er legt Sites direkt über die Datenbank an, ohne GUI-/API-Login, und benötigt `python3` sowie `psql`. Konfiguration und DB-Zugang kommen aus `/etc/bastion/config.yaml` (`BASTION_CONFIG` oder `--config` überschreibbar).

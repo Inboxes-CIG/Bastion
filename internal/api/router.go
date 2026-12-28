@@ -313,6 +313,7 @@ func NewRouter(d Deps) *gin.Engine {
 			protected.GET("/templates", tmplH.List)
 			protected.GET("/templates/:id", tmplH.Get)
 			protected.POST("/templates", auth.RequireRole("superadmin", "tenant_admin"), tmplH.Create)
+			protected.POST("/templates/:id/copy", auth.RequireRole("superadmin", "tenant_admin"), tmplH.Copy)
 			protected.PUT("/templates/:id", auth.RequireRole("superadmin", "tenant_admin"), tmplH.Update)
 			protected.DELETE("/templates/:id", auth.RequireRole("superadmin", "tenant_admin"), tmplH.Delete)
 

@@ -880,6 +880,16 @@ const en = {
   '0 = automatisch (1/3 der Laufzeit, max. 30 Tage). Fester Wert für alle Zertifikate dieses Anbieters; zu große Werte werden auf 2/3 der tatsächlichen Laufzeit begrenzt.': '0 = automatic (1/3 of lifetime, max. 30 days). Fixed value for all certificates of this provider; values that are too large are capped at 2/3 of the actual lifetime.',
   'vor Ablauf': 'before expiry',
   'Automatisch': 'Automatic',
+  'Komma-, Leerzeichen- oder zeilengetrennt, z.B. www.example.com shop.example.com': 'Comma-, space- or newline-separated, e.g. www.example.com shop.example.com',
+  'Apache-Konfiguration (Snippet)': 'Apache configuration (snippet)',
+  'ServerName-/ServerAlias-Zeilen einfügen; die Domains werden in die Alias-Domains übernommen.': 'Paste ServerName/ServerAlias lines; their domains are added to the alias domains.',
+  'Domains übernehmen': 'Import domains',
+  'Keine Domains in der Konfiguration gefunden.': 'No domains found in the configuration.',
+  'Keine neuen Domains gefunden.': 'No new domains found.',
+  '{count} Domains übernommen.': '{count} domains imported.',
+  'Einstellungen wurden gespeichert.': 'Settings were saved.',
+  'Template kopieren': 'Copy template',
+  'Template löschen': 'Delete template',
 }
 
 const LANGS_KEY = 'bastion_lang'

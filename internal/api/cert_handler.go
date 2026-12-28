@@ -346,6 +346,47 @@ func (h *CertHandler) certDomains(cert *db.Certificate) []string {
 	return h.Certs.Names(cert)
 }
 
+// findMatchingManualCert returns the best tenant manual/self-signed
+// certificate covering all domains of a group. It is used when "manual" is
+// selected without an explicit certificate id, so an existing matching
+// certificate is assigned automatically.
+func (h *CertHandler) findMatchingManualCert(site *db.Site, cl *auth.Claims, domains []string) *db.Certificate {
+	if h.DB == nil || site == nil || len(domains) == 0 {
+		return nil
+	}
+	q := h.DB.Where("source IN ?", []string{"manual", "selfsigned"})
+	if cl != nil && cl.RoleName == "superadmin" {
+		q = q.Where("tenant_id IN ?", []uuid.UUID{site.TenantID, uuid.Nil})
+	} else {
+		q = q.Where("tenant_id = ?", site.TenantID)
+	}
+	var certs []db.Certificate
+	if err := q.Find(&certs).Error; err != nil {
+		return nil
+	}
+	var best *db.Certificate
+	for i := range certs {
+		c := &certs[i]
+		if c.NotAfter != nil && !c.NotAfter.After(time.Now()) {
+			continue
+		}
+		if certCoverageMissing(h.certDomains(c), domains) != "" {
+			continue
+		}
+		if best == nil {
+			best = c
+			continue
+		}
+		// Prefer purchased/manual certificates over self-signed, then the one
+		// valid for the longest time.
+		if (best.Source != "manual" && c.Source == "manual") ||
+			(best.Source == c.Source && c.NotAfter != nil && (best.NotAfter == nil || c.NotAfter.After(*best.NotAfter))) {
+			best = c
+		}
+	}
+	return best
+}
+
 func (h *CertHandler) deleteOtherSiteACMECerts(siteID uuid.UUID, keep map[uuid.UUID]bool) error {
 	var certs []db.Certificate
 	if err := h.DB.Where("site_id = ? AND source IN ?", siteID, []string{cert.SourceLetsEncrypt, cert.SourceACME}).Find(&certs).Error; err != nil {
@@ -445,10 +486,16 @@ func (h *CertHandler) Issue(c *gin.Context) {
 				continue
 			}
 			if strings.EqualFold(selection, "manual") {
-				res.ProviderID = "manual"
-				res.Error = "manual certificate not selected"
-				results = append(results, res)
-				continue
+				if matched := h.findMatchingManualCert(&site, cl, g.Domains); matched != nil {
+					selection = "manual:" + matched.ID.String()
+					res.ProviderID = "manual"
+				} else {
+					res.ProviderID = "manual"
+					res.Error = "manual certificate not selected"
+					configs[g.Key] = "manual"
+					results = append(results, res)
+					continue
+				}
 			}
 			if rawCertID, isManual := parseManualCertSelection(selection); isManual {
 				res.ProviderID = "manual"
@@ -458,6 +505,7 @@ func (h *CertHandler) Issue(c *gin.Context) {
 					results = append(results, res)
 					continue
 				}
+				configs[g.Key] = "manual:" + cid.String()
 				var crt db.Certificate
 				if err := h.DB.First(&crt, "id = ?", cid).Error; err != nil {
 					res.Error = "manual certificate not found"
@@ -488,6 +536,7 @@ func (h *CertHandler) Issue(c *gin.Context) {
 			}
 			providerID := normalizeIssueProviderID(selection)
 			res.ProviderID = providerID
+			configs[g.Key] = providerID
 			if w := hasWildcardDomain(g.Domains); w != "" {
 				res.Error = fmt.Sprintf("wildcard domain %q requires DNS-01 (not supported yet)", w)
 				results = append(results, res)
@@ -512,7 +561,6 @@ func (h *CertHandler) Issue(c *gin.Context) {
 			} else {
 				res.OK = true
 				res.CertificateID = saved.ID.String()
-				configs[g.Key] = providerID
 				keep[saved.ID] = true
 				successCount++
 			}
@@ -524,11 +572,11 @@ func (h *CertHandler) Issue(c *gin.Context) {
 		} else if successCount < len(groups) {
 			status = "partial"
 		}
+		sid, _ := uuid.Parse(siteID)
 		if status == "issued" {
 			// Remove old ACME certificates that are not kept (including old
 			// group certificates replaced by manual/none choices). Manual
 			// certificates in the library are never deleted here.
-			sid, _ := uuid.Parse(siteID)
 			_ = h.deleteOtherSiteACMECerts(sid, keep)
 			if site.CertID != nil {
 				var legacy db.Certificate
@@ -551,6 +599,15 @@ func (h *CertHandler) Issue(c *gin.Context) {
 				return
 			}
 			_ = h.Certs.LoadAll()
+		} else {
+			// Keep the mode and per-group selections even when one group could
+			// not be issued (e.g. DNS not ready for Let's Encrypt). Existing
+			// certificates and site.cert_id stay untouched until a full success.
+			siteUpdate := db.Site{CertMode: "per_domain", CertGroupConfigs: configs}
+			if err := h.DB.Model(&db.Site{}).Where("id = ?", sid).Select("cert_mode", "cert_group_configs").Updates(&siteUpdate).Error; err != nil {
+				InternalError(c, err.Error())
+				return
+			}
 		}
 		OK(c, gin.H{
 			"status":   status,

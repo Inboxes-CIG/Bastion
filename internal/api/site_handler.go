@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -43,6 +44,31 @@ func normalizeWAFEngine(v string) string {
 	default:
 		return "inherit"
 	}
+}
+
+// normalizeDomainList splits entries on commas, semicolons and whitespace,
+// trims them and removes case-insensitive duplicates. This accepts both the
+// comma-separated UI input and pasted space/newline-separated lists.
+func normalizeDomainList(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, entry := range in {
+		for _, field := range strings.FieldsFunc(entry, func(r rune) bool {
+			return r == ',' || r == ';' || unicode.IsSpace(r)
+		}) {
+			d := strings.TrimSpace(field)
+			if d == "" {
+				continue
+			}
+			key := strings.ToLower(d)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 type siteRequest struct {
@@ -192,7 +218,7 @@ func (h *SiteHandler) Create(c *gin.Context) {
 	site := db.Site{
 		TenantID:                   tid,
 		Domain:                     req.Domain,
-		ExtraDomains:               db.StringArray(req.ExtraDomains),
+		ExtraDomains:               db.StringArray(normalizeDomainList(req.ExtraDomains)),
 		UpstreamURL:                req.UpstreamURL,
 		UpstreamHost:               req.UpstreamHost,
 		UpstreamAutoScheme:         req.UpstreamAutoScheme,
@@ -327,7 +353,7 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		site.Domain = req.Domain
 	}
 	if req.ExtraDomains != nil {
-		site.ExtraDomains = db.StringArray(req.ExtraDomains)
+		site.ExtraDomains = db.StringArray(normalizeDomainList(req.ExtraDomains))
 	}
 	if req.UpstreamURL != nil {
 		if *req.UpstreamURL == "" {

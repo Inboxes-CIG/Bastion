@@ -103,6 +103,12 @@ Each field is a pointer (`*bool`, `*int`, `*string`):
 
 Bastion compares the `Host` header (without port), case-insensitively, with `domain` and all `extra_domains`. No match → `502 Bad Gateway` with `block_reason=unknown_site`.
 
+## Domains in the GUI
+
+- **Alias domains** can be entered comma-, space- or newline-separated (e.g. `www.example.com shop.example.com` or `www.example.com, shop.example.com`). Leaving the field and saving replaces spaces with commas; the API also normalizes `extra_domains` (comma, semicolon, whitespace, newline) and removes duplicates.
+- Under **Site → Domains** there is a free-text field **Apache configuration (snippet)**: pasted `ServerName`/`ServerAlias` lines are parsed and the found domains (excluding the primary domain and existing entries) are added to the alias domains.
+- **Copy templates:** in the template list, the copy icon creates a complete copy of all settings named `<Name> (Kopie)`.
+
 ## Creating sites from the command line (`bastion_add_site`)
 
 On installed systems the console helper is available at `/usr/local/bin/bastion_add_site` (in the source tree `./bastion_add_site`). It creates sites directly through the database, without a GUI/API login, and requires `python3` and `psql`. Configuration and database access are read from `/etc/bastion/config.yaml` (override with `BASTION_CONFIG` or `--config`).

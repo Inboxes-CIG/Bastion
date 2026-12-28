@@ -174,6 +174,51 @@ function isLocalDomain(d) {
   return x.endsWith('.local') || x.endsWith('.test') || x.endsWith('.localhost') || x === 'localhost' || /^[0-9.]+$/.test(x) || x.includes(':')
 }
 
+function splitDomainList(value) {
+  const seen = new Set()
+  const out = []
+  for (const raw of String(value || '').split(/[\s,;]+/)) {
+    const d = raw.trim()
+    if (!d) continue
+    const key = d.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(d)
+  }
+  return out
+}
+
+function extractDomainsFromApache(text) {
+  const out = []
+  const seen = new Set()
+  const add = (raw) => {
+    let s = String(raw || '').trim().replace(/^["']+|["']+$/g, '')
+    if (!s) return
+    s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0]
+    if (s.startsWith('[')) {
+      const end = s.indexOf(']')
+      if (end > 0) s = s.slice(1, end)
+    } else if ((s.match(/:/g) || []).length === 1) {
+      s = s.split(':')[0]
+    }
+    s = s.trim().toLowerCase().replace(/\.+$/, '')
+    if (!s || /\s/.test(s)) return
+    const isHostname = /^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(s)
+    const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(s)
+    if (s !== 'localhost' && !isHostname && !isIPv4) return
+    if (seen.has(s)) return
+    seen.add(s)
+    out.push(s)
+  }
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const stripped = line.replace(/#.*$/, '').trim()
+    const m = stripped.match(/^(ServerName|ServerAlias)\s+(.+)$/i)
+    if (!m) continue
+    for (const v of m[2].split(/[\s,;]+/)) add(v)
+  }
+  return out
+}
+
 export default function SiteDetail() {
   const { id } = useParams()
   const nav = useNavigate()
@@ -190,6 +235,8 @@ export default function SiteDetail() {
   const [acmeProvider, setAcmeProvider] = useState('letsencrypt')
   const [groupProviders, setGroupProviders] = useState({})
   const [certPickerGroup, setCertPickerGroup] = useState(null)
+  const [apacheConfigText, setApacheConfigText] = useState('')
+  const [apacheMsg, setApacheMsg] = useState('')
   const [bots, setBots] = useState([])
   const [countries, setCountries] = useState([])
   const [loading, setLoading] = useState(!isNew)
@@ -240,6 +287,8 @@ export default function SiteDetail() {
     setCustomHeadersText(JSON.stringify(s.custom_headers || {}, null, 2))
     setGroupProviders({ ...(s.cert_group_configs || {}) })
     setCertPickerGroup(null)
+    setApacheConfigText('')
+    setApacheMsg('')
   }
 
   const loadSite = () => {
@@ -349,7 +398,7 @@ export default function SiteDetail() {
     return c.issuer || '—'
   }
   const certHeading = currentCert && currentCert.source !== 'letsencrypt' ? t('TLS-Zertifikat') : "Let's Encrypt"
-  const issueDomains = [form.domain, ...(form.extra_domains||'').split(',').map(x=>x.trim())].filter(Boolean)
+  const issueDomains = splitDomainList(`${form.domain || ''},${form.extra_domains || ''}`)
   const hasLocal = issueDomains.some(isLocalDomain)
   const activeACMEProviders = acmeProviders.filter(p => p.enabled !== false)
   const siteDomainGroups = (() => {
@@ -380,6 +429,36 @@ export default function SiteDetail() {
     .filter(c => (c.source === 'manual' || c.source === 'selfsigned') && c.tenant_id === form.tenant_id)
     .slice()
     .sort((a, b) => String(a.domain || '').localeCompare(String(b.domain || '')) || String(a.id || '').localeCompare(String(b.id || '')))
+  const certNameCoversHost = (name, host) => {
+    const n = String(name || '').trim().toLowerCase().replace(/\.$/, '')
+    const h = String(host || '').trim().toLowerCase().replace(/\.$/, '')
+    if (!n || !h) return false
+    if (n === h) return true
+    if (n.startsWith('*.')) {
+      const suffix = n.slice(1)
+      return h.endsWith(suffix) && h.length > suffix.length && !h.slice(0, h.length - suffix.length).includes('.')
+    }
+    return false
+  }
+  const certCoversDomains = (c, domains) => {
+    const names = (c.domains && c.domains.length ? c.domains : [c.domain])
+    return domains.every(d => names.some(n => certNameCoversHost(n, d)))
+  }
+  const matchingManualCert = (domains) => {
+    const now = Date.now()
+    const timeVal = (c) => c.not_after ? (new Date(c.not_after).getTime() || 0) : 0
+    const candidates = tenantCerts.filter(c => {
+      if (c.not_after && timeVal(c) <= now) return false
+      return certCoversDomains(c, domains)
+    })
+    candidates.sort((a, b) => {
+      const av = a.source === 'manual' ? 0 : 1
+      const bv = b.source === 'manual' ? 0 : 1
+      if (av !== bv) return av - bv
+      return timeVal(b) - timeVal(a)
+    })
+    return candidates[0] || null
+  }
   const groupSelection = (key) => {
     if (groupProviders[key]) return groupProviders[key]
     const existing = certs.find(c => c.site_id === id && c.acme_group_key === key && isACMECert(c))
@@ -509,10 +588,12 @@ export default function SiteDetail() {
           setErr(t('Custom Headers müssen ein JSON-Objekt mit String-Werten sein')); setSaving(false); return
         }
       }
+      const extraDomains = splitDomainList(form.extra_domains)
+      setForm(prev => ({ ...prev, extra_domains: extraDomains.join(', ') }))
       const payload = {
         ...form,
         custom_headers: customHeaders,
-        extra_domains: (form.extra_domains||'').split(',').map(x=>x.trim()).filter(Boolean),
+        extra_domains: extraDomains,
         template_id: form.template_id || null,
         cert_id: form.cert_id || null,
         tenant_id: isSuper ? form.tenant_id : myTenantId,
@@ -528,12 +609,42 @@ export default function SiteDetail() {
     } catch(e) { setErr(e.message) } finally { setSaving(false) }
   }
 
+  const applyApacheDomains = () => {
+    const found = extractDomainsFromApache(apacheConfigText)
+    if (found.length === 0) {
+      setApacheMsg(t('Keine Domains in der Konfiguration gefunden.'))
+      return
+    }
+    const primary = String(form.domain || '').trim().toLowerCase()
+    const current = splitDomainList(form.extra_domains)
+    const existing = new Set(current.map(d => d.toLowerCase()))
+    const additions = found.filter(d => d.toLowerCase() !== primary && !existing.has(d.toLowerCase()))
+    if (additions.length === 0) {
+      setApacheMsg(t('Keine neuen Domains gefunden.'))
+      return
+    }
+    setForm(prev => ({ ...prev, extra_domains: [...current, ...additions].join(', ') }))
+    setApacheMsg(t('{count} Domains übernommen.', { count: additions.length }))
+  }
+
   const issueLE = async () => {
     setLeMsg(''); setLeBusy(true)
     try {
+      let resolvedGroupProviders = groupProviders
       if (certMode === 'per_domain') {
-        const pendingManual = siteDomainGroups.find(g => {
+        resolvedGroupProviders = { ...groupProviders }
+        for (const g of siteDomainGroups) {
           const sel = groupSelection(g.key)
+          if (sel === 'manual') {
+            const match = matchingManualCert(g.domains)
+            resolvedGroupProviders[g.key] = match ? 'manual:' + match.id : 'manual'
+          } else if (sel) {
+            resolvedGroupProviders[g.key] = sel
+          }
+        }
+        setGroupProviders(resolvedGroupProviders)
+        const pendingManual = siteDomainGroups.find(g => {
+          const sel = resolvedGroupProviders[g.key]
           return sel === 'manual' || (sel.startsWith('manual:') && !certs.some(c => c.id === sel.slice(7)))
         })
         if (pendingManual) {
@@ -547,7 +658,7 @@ export default function SiteDetail() {
         acme_provider_id: acmeProvider || 'letsencrypt',
         mode: certMode,
       }
-      if (certMode === 'per_domain') body.group_providers = groupProviders
+      if (certMode === 'per_domain') body.group_providers = resolvedGroupProviders
       const r = await api('/certificates/issue', { method:'POST', body: JSON.stringify(body) })
       if (certMode === 'per_domain' && r.data?.results) {
         const results = r.data.results || []
@@ -556,9 +667,9 @@ export default function SiteDetail() {
         if (r.data.status === 'issued') {
           setLeMsg(t('Einzelzertifikate angewendet: {count} Gruppen.', { count: ok }))
         } else if (r.data.status === 'partial') {
-          setLeMsg('Fehler: ' + t('Teilweise ausgestellt: {ok} von {total} Gruppen.', { ok, total: results.length }) + (errs.length ? ' – ' + errs.join('; ') : ''))
+          setLeMsg('Fehler: ' + t('Teilweise ausgestellt: {ok} von {total} Gruppen.', { ok, total: results.length }) + (errs.length ? ' – ' + errs.join('; ') : '') + ' – ' + t('Einstellungen wurden gespeichert.'))
         } else {
-          setLeMsg('Fehler: ' + (errs.join('; ') || t('Ausstellung fehlgeschlagen.')))
+          setLeMsg('Fehler: ' + (errs.join('; ') || t('Ausstellung fehlgeschlagen.')) + ' – ' + t('Einstellungen wurden gespeichert.'))
         }
       } else {
         setLeMsg('Zertifikat ausgestellt für: ' + (r.data.domains || []).join(', ') + ((r.data.excluded && r.data.excluded.length) ? ' (ausgeschlossen: ' + r.data.excluded.join(', ') + ')' : ''))
@@ -664,7 +775,17 @@ export default function SiteDetail() {
           {tab === 'domains' && (
             <div className="space-y-5">
               <Field label={t('Primary Domain')} hint={t('Die Haupt-Domain dieser Site.')}><Input value={form.domain} onChange={e=>setForm({...form,domain:e.target.value})} /></Field>
-              <Field label={t('Alias-Domains')} hint={t('Kommagetrennt, z.B. www.example.com, shop.example.com')}><Input value={form.extra_domains} onChange={e=>setForm({...form,extra_domains:e.target.value})} placeholder="www.example.com, api.example.com" /></Field>
+              <Field label={t('Alias-Domains')} hint={t('Komma-, Leerzeichen- oder zeilengetrennt, z.B. www.example.com shop.example.com')}><Input value={form.extra_domains} onChange={e=>setForm({...form,extra_domains:e.target.value})} onBlur={()=>setForm(prev=>({...prev, extra_domains: splitDomainList(prev.extra_domains).join(', ')}))} placeholder="www.example.com, api.example.com" /></Field>
+              <Field label={t('Apache-Konfiguration (Snippet)')} hint={t('ServerName-/ServerAlias-Zeilen einfügen; die Domains werden in die Alias-Domains übernommen.')}>
+                <Textarea value={apacheConfigText} onChange={e=>{ setApacheConfigText(e.target.value); setApacheMsg('') }} rows={5}
+                  placeholder={'<VirtualHost *:443>\n  ServerName example.com\n  ServerAlias www.example.com shop.example.com\n</VirtualHost>'} />
+              </Field>
+              <div className="flex flex-wrap items-center gap-2 -mt-3">
+                <Button type="button" variant="secondary" size="sm" onClick={applyApacheDomains} disabled={!apacheConfigText.trim()}>
+                  <Icon name="download" className="w-4 h-4" stroke /> {t('Domains übernehmen')}
+                </Button>
+                {apacheMsg && <span className="text-xs text-slate-500">{apacheMsg}</span>}
+              </div>
               <Alert variant="info">{t('Nach Änderung der Domains speichern und im Tab „TLS & Zertifikat" neu ausstellen, damit die neuen Domains im Zertifikat enthalten sind.')}</Alert>
             </div>
           )}
@@ -796,7 +917,15 @@ export default function SiteDetail() {
                                 </div>
                               </div>
                               <div className="sm:w-72 space-y-2">
-                                <Select value={modeSel} onChange={e=>setGroupProviders({ ...groupProviders, [g.key]: e.target.value })}>
+                                <Select value={modeSel} onChange={e=>{
+                                  const value = e.target.value
+                                  if (value === 'manual') {
+                                    const match = matchingManualCert(g.domains)
+                                    setGroupProviders(prev => ({ ...prev, [g.key]: match ? 'manual:' + match.id : 'manual' }))
+                                  } else {
+                                    setGroupProviders(prev => ({ ...prev, [g.key]: value }))
+                                  }
+                                }}>
                                   <option value="letsencrypt">Let's Encrypt</option>
                                   {activeACMEProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
                                   <option value="manual">{t('Manuell')}</option>
