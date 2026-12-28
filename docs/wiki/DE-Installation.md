@@ -95,7 +95,7 @@ sudo ./install.sh
 - Legt Systembenutzer `bastion` und Verzeichnisse `/opt/bastion`, `/etc/bastion`, `/var/lib/bastion` an
 - Erzeugt `/etc/bastion/config.yaml` und `/etc/bastion/.secrets.env` mit Zufalls-Secrets (nur beim ersten Lauf)
 - Installiert und aktiviert `bastion.service`
-- Installiert den Console-Helfer `/usr/local/bin/bastion_add_site` (sofern im Release-Paket enthalten)
+- Installiert die Console-Helfer `/usr/local/bin/bastion_add_site` und `/usr/local/bin/bastion_update` (sofern im Release-Paket enthalten) sowie `/opt/bastion/VERSION`
 - Verschiebt die CrowdSec-LAPI auf `127.0.0.1:8081`, startet CrowdSec neu und prüft, dass Port **8080** für Bastion frei ist
 - Legt den Bouncer `bastion-bouncer` an
 - Installiert `cron` und `/usr/local/bin/bastion-geoip-update.sh` sowie einen monatlichen Cronjob (`0 3 1 * *`); der Job wird auch auf Systemen ohne bestehende Crontab angelegt
@@ -132,10 +132,24 @@ Der Installer ist idempotent: Er ersetzt das Binary und behält Konfiguration, D
 > Ab 1.3.1 den Installer einmal ausführen, damit rsyslog-Aggregation und der tägliche Backup-Cronjob eingerichtet werden. Bestehende Konfigurationen bleiben unverändert; die neuen Felder (`server.master`, `server.worker_name`, `logging.aggregate_dir`) greifen über ihre Standardwerte.
 
 ```sh
+sudo bastion_update
+```
+
+`bastion_update` lädt das neueste GitHub-Release (architekturabhängig `amd64`/`arm64`), legt das aktuelle Binary als `/opt/bastion/bin/bastion.<alte-version>` ab, ersetzt Binary und CLI-Helfer, startet `bastion` neu und prüft `/healthz`. Schlägt der Healthcheck fehl, wird automatisch auf das Backup zurückgerollt.
+
+```sh
+sudo bastion_update --check          # nur prüfen
+sudo bastion_update --version 1.4.16 # bestimmte Version installieren
+sudo bastion_update --force          # auch bei identischem Binary neu installieren
+```
+
+Alternativ weiterhin der Installer:
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Bastion/main/get.sh | sudo bash
 ```
 
-Alternativ manuell:
+Oder manuell:
 
 ```sh
 sudo cp bastion /opt/bastion/bin/bastion
@@ -143,7 +157,7 @@ sudo chown bastion:bastion /opt/bastion/bin/bastion
 sudo systemctl restart bastion
 ```
 
-> Die Version wird beim Release-Build per `-ldflags` gesetzt. Ein selbst gebautes Binary ohne `-X .../version.Version=...` meldet `dev`.
+> Die Version wird beim Release-Build per `-ldflags` gesetzt. Ein selbst gebautes Binary ohne `-X .../version.Version=...` meldet `dev`. `/opt/bastion/bin/bastion --version` gibt die Version aus.
 
 ## Deinstallation
 

@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""Update a local Bastion installation from GitHub Releases."""
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO = "Inboxes-CIG/Bastion"
+APP_DIR = Path(os.environ.get("BASTION_UPDATE_APP_DIR", "/opt/bastion"))
+BIN_DIR = APP_DIR / "bin"
+BIN_PATH = BIN_DIR / "bastion"
+VERSION_FILE = APP_DIR / "VERSION"
+CONFIG_PATH = Path(os.environ.get("BASTION_CONFIG", "/etc/bastion/config.yaml"))
+USR_BIN = Path(os.environ.get("BASTION_UPDATE_USR_BIN", "/usr/local/bin"))
+SERVICE = os.environ.get("BASTION_UPDATE_SERVICE", "bastion")
+USER_AGENT = "Bastion-Update/1.0"
+
+
+def eprint(*args):
+    print(*args, file=sys.stderr)
+
+
+def machine_arch():
+    arch = platform.machine().lower()
+    if arch in ("x86_64", "amd64"):
+        return "amd64"
+    if arch in ("aarch64", "arm64"):
+        return "arm64"
+    raise RuntimeError(f"unsupported architecture: {arch}")
+
+
+def github_request(url):
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode(errors="replace")[:300]
+        raise RuntimeError(f"GitHub API error {exc.code}: {body}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"GitHub API request failed: {exc.reason}") from exc
+
+
+def resolve_release(version_arg):
+    if version_arg:
+        tag = version_arg if version_arg.startswith("v") else "v" + version_arg
+        url = f"https://api.github.com/repos/{REPO}/releases/tags/{tag}"
+    else:
+        url = f"https://api.github.com/repos/{REPO}/releases/latest"
+    rel = json.loads(github_request(url))
+    tag = str(rel.get("tag_name") or "").strip()
+    version = tag[1:] if tag.startswith("v") else tag
+    if not tag or not version:
+        raise RuntimeError("could not determine release version")
+    assets = {a.get("name"): a for a in rel.get("assets", []) if a.get("name")}
+    return tag, version, assets
+
+
+def current_version():
+    for path in (VERSION_FILE, BIN_DIR / "VERSION", APP_DIR / "src" / "VERSION"):
+        try:
+            raw = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        m = re.search(r"v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)", raw)
+        if m:
+            return m.group(1)
+    return None
+
+
+def parse_version(v):
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", v or "")
+    if not m:
+        return None
+    return tuple(int(x) for x in m.groups())
+
+
+def download_file(url, dest):
+    headers = {"User-Agent": USER_AGENT}
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token and "api.github.com" in url:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp, open(dest, "wb") as out:
+            shutil.copyfileobj(resp, out)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"download failed ({exc.code}): {url}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"download failed: {exc.reason}") from exc
+
+
+def extract_release(tar_path, dest_dir):
+    wanted = {"bastion", "bastion_add_site", "bastion_update", "VERSION"}
+    with tarfile.open(tar_path, "r:gz") as tf:
+        for member in tf.getmembers():
+            name = member.name
+            while name.startswith("./"):
+                name = name[2:]
+            if name not in wanted or not member.isfile():
+                continue
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            out = Path(dest_dir) / name
+            with open(out, "wb") as fh:
+                shutil.copyfileobj(src, fh)
+            os.chmod(out, 0o755 if name in ("bastion", "bastion_add_site", "bastion_update") else 0o644)
+    binary = Path(dest_dir) / "bastion"
+    if not binary.is_file() or binary.stat().st_size == 0:
+        raise RuntimeError("release archive does not contain a valid bastion binary")
+    return binary
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def run_systemctl(*args):
+    cmd = ["systemctl", *args]
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def service_active():
+    return run_systemctl("is-active", "--quiet", SERVICE).returncode == 0
+
+
+def health_url():
+    override = os.environ.get("BASTION_UPDATE_HEALTH_URL")
+    if override:
+        return override
+    addr = "127.0.0.1:8080"
+    try:
+        text = CONFIG_PATH.read_text(encoding="utf-8")
+        m = re.search(r'(?m)^\s*api_addr:\s*["\']?([^"\'\s#]+)', text)
+        if m:
+            addr = m.group(1)
+    except OSError:
+        pass
+    if addr.startswith(":"):
+        addr = "127.0.0.1" + addr
+    elif addr.startswith("0.0.0.0:"):
+        addr = "127.0.0.1:" + addr.split(":", 1)[1]
+    elif addr.startswith("[::]:"):
+        addr = "127.0.0.1:" + addr.rsplit(":", 1)[1]
+    return f"http://{addr}/healthz"
+
+
+def wait_healthy(timeout=15):
+    url = health_url()
+    deadline = time.time() + timeout
+    last_err = ""
+    while time.time() < deadline:
+        if service_active():
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=2) as resp:
+                    if resp.status == 200:
+                        return True, ""
+            except Exception as exc:  # noqa: BLE001
+                last_err = str(exc)
+        else:
+            last_err = "service not active"
+        time.sleep(0.5)
+    return False, last_err
+
+
+def preserve_owner_from(path, reference):
+    try:
+        st = os.stat(reference)
+        os.chown(path, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+
+
+def install_atomic(src, dest, mode, reference_owner=None):
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.parent / ("." + dest.name + ".new")
+    shutil.copyfile(src, tmp)
+    os.chmod(tmp, mode)
+    if reference_owner is not None:
+        preserve_owner_from(tmp, reference_owner)
+    else:
+        try:
+            os.chown(tmp, 0, 0)
+        except OSError:
+            pass
+    os.replace(tmp, dest)
+
+
+def rollback(backup_path, old_version):
+    eprint("Update failed; rolling back...")
+    stop_res = run_systemctl("stop", SERVICE)
+    if stop_res.returncode != 0:
+        eprint(f"warning: systemctl stop failed: {stop_res.stderr.strip()}")
+    if backup_path and Path(backup_path).is_file():
+        try:
+            install_atomic(backup_path, BIN_PATH, 0o755, reference_owner=backup_path)
+            if old_version:
+                VERSION_FILE.write_text(old_version + "\n", encoding="utf-8")
+                os.chmod(VERSION_FILE, 0o644)
+            elif VERSION_FILE.exists():
+                VERSION_FILE.unlink()
+        except Exception as exc:  # noqa: BLE001
+            eprint(f"rollback restore failed: {exc}")
+    run_systemctl("start", SERVICE)
+    eprint("Rollback attempted. Check 'systemctl status bastion' and journalctl.")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="bastion_update",
+        description="Update Bastion to the latest (or a specific) GitHub release.",
+    )
+    parser.add_argument("--check", "-c", action="store_true", help="only check for updates")
+    parser.add_argument("--version", "-v", metavar="VERSION", help="install a specific version, e.g. 1.4.16 or v1.4.16")
+    parser.add_argument("--force", "-f", action="store_true", help="reinstall even if the binary is identical")
+    parser.add_argument("--yes", "-y", action="store_true", help="accepted for non-interactive use (no prompt is shown)")
+    args = parser.parse_args()
+
+    try:
+        tag, version, assets = resolve_release(args.version)
+    except Exception as exc:  # noqa: BLE001
+        eprint(f"ERROR: {exc}")
+        return 1
+
+    cur = current_version()
+    print(f"Installed version: {cur or 'unknown'}")
+    print(f"Available version: {version} ({tag})")
+
+    if args.check:
+        if cur is None:
+            print("Update check: installed version unknown; run bastion_update to install the release.")
+            return 0
+        cv, rv = parse_version(cur), parse_version(version)
+        if cv is None or rv is None:
+            print("Update check: cannot compare version strings.")
+            return 0
+        if rv > cv:
+            print(f"Update available: {version} (installed: {cur})")
+        elif rv < cv:
+            print(f"Installed version {cur} is newer than the latest release {version}.")
+        else:
+            print(f"Bastion is up to date ({cur}).")
+        return 0
+
+    if cur and not args.version and not args.force:
+        cv, rv = parse_version(cur), parse_version(version)
+        if cv and rv and rv < cv:
+            print(f"Installed version {cur} is newer than the latest release {version}; not downgrading.")
+            print(f"Use --version {version} --force to downgrade explicitly.")
+            return 0
+
+    if os.geteuid() != 0:
+        eprint("ERROR: bastion_update must be run as root (e.g. sudo bastion_update).")
+        return 1
+
+    arch = machine_arch()
+    asset_name = f"bastion_linux_{arch}.tar.gz"
+    asset = assets.get(asset_name)
+    if not asset:
+        eprint(f"ERROR: release {tag} has no asset {asset_name}.")
+        return 1
+    url = asset.get("browser_download_url") or f"https://github.com/{REPO}/releases/download/{tag}/{asset_name}"
+
+    with tempfile.TemporaryDirectory(prefix="bastion-update-") as tmp:
+        tmp_dir = Path(tmp)
+        tar_path = tmp_dir / asset_name
+        print(f"Downloading {asset_name}...")
+        try:
+            download_file(url, tar_path)
+        except Exception as exc:  # noqa: BLE001
+            eprint(f"ERROR: {exc}")
+            return 1
+        try:
+            new_binary = extract_release(tar_path, tmp_dir)
+        except Exception as exc:  # noqa: BLE001
+            eprint(f"ERROR: {exc}")
+            return 1
+
+        if BIN_PATH.is_file() and sha256_file(new_binary) == sha256_file(BIN_PATH) and not args.force:
+            print(f"Bastion is already at {version} (binary is identical).")
+            return 0
+
+        backup_path = None
+        if BIN_PATH.is_file():
+            if cur:
+                backup_path = BIN_DIR / f"bastion.{cur}"
+            else:
+                backup_path = BIN_DIR / f"bastion.backup-{time.strftime('%Y%m%d-%H%M%S')}"
+            if not backup_path.exists():
+                shutil.copy2(BIN_PATH, backup_path)
+                print(f"Backup: {backup_path}")
+            else:
+                print(f"Backup already exists: {backup_path}")
+
+        print(f"Stopping {SERVICE}...")
+        if service_active():
+            res = run_systemctl("stop", SERVICE)
+            if res.returncode != 0:
+                eprint(f"ERROR: could not stop {SERVICE}: {res.stderr.strip()}")
+                return 1
+
+        try:
+            print(f"Installing Bastion {version}...")
+            install_atomic(new_binary, BIN_PATH, 0o755, reference_owner=BIN_PATH if BIN_PATH.exists() else None)
+            for helper in ("bastion_add_site", "bastion_update"):
+                src = tmp_dir / helper
+                if src.is_file():
+                    install_atomic(src, USR_BIN / helper, 0o755)
+            VERSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+            VERSION_FILE.write_text(version + "\n", encoding="utf-8")
+            os.chmod(VERSION_FILE, 0o644)
+        except Exception as exc:  # noqa: BLE001
+            eprint(f"ERROR: install failed: {exc}")
+            rollback(backup_path, cur)
+            return 1
+
+        print(f"Starting {SERVICE}...")
+        res = run_systemctl("start", SERVICE)
+        if res.returncode != 0:
+            eprint(f"ERROR: could not start {SERVICE}: {res.stderr.strip()}")
+            rollback(backup_path, cur)
+            return 1
+        ok, err = wait_healthy()
+        if not ok:
+            eprint(f"ERROR: health check failed: {err}")
+            rollback(backup_path, cur)
+            return 1
+        print(f"Bastion updated successfully to {version}.")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

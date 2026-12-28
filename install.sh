@@ -326,6 +326,13 @@ if [ -f "$SRC_DIR/bastion_add_site" ]; then
   install -m 755 "$SRC_DIR/bastion_add_site" /usr/local/bin/bastion_add_site
   echo "CLI helper installed: /usr/local/bin/bastion_add_site"
 fi
+if [ -f "$SRC_DIR/bastion_update" ]; then
+  install -m 755 "$SRC_DIR/bastion_update" /usr/local/bin/bastion_update
+  echo "CLI helper installed: /usr/local/bin/bastion_update"
+fi
+if [ -f "$SRC_DIR/VERSION" ]; then
+  install -m 644 "$SRC_DIR/VERSION" /opt/bastion/VERSION
+fi
 
 # --- CrowdSec LAPI must not occupy Bastion's API port 8080 ---
 CROWDSEC_KEY=""

@@ -175,6 +175,12 @@ sudo tar -czf /root/bastion-files-$(date +%F).tar.gz /etc/bastion /var/lib/basti
 ## Upgrade
 
 ```sh
+sudo bastion_update
+```
+
+oder weiterhin der Installer:
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/Inboxes-CIG/Bastion/main/get.sh | sudo bash
 ```
 

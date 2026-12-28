@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -41,8 +42,14 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "backup" {
-		os.Exit(backup.Run(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "backup":
+			os.Exit(backup.Run(os.Args[2:]))
+		case "--version", "-version", "version":
+			fmt.Println(version.Version)
+			return
+		}
 	}
 
 	cfgPath := os.Getenv("BASTION_CONFIG")
